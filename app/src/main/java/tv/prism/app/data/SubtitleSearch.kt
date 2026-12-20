@@ -42,7 +42,7 @@ data class RemoteSubtitle(
 object SubtitleSearch {
     private const val CINEMETA = "https://v3-cinemeta.strem.io/catalog"
     private const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/subtitles"
-    private val HEADERS = mapOf("User-Agent" to "PrismTV/0.3.1")
+    private val HEADERS = mapOf("User-Agent" to "PrismTV/0.3.2")
 
     val SEASON_LANGUAGES = listOf(
         "en" to "English",

@@ -128,7 +128,7 @@ private fun InfoArea(vm: AppViewModel, state: UiState, entry: HistoryEntry?, cha
         }
         Column(Modifier.padding(start = 48.dp, end = 48.dp, top = 4.dp).fillMaxWidth(0.6f)) {
             when {
-                item != null && entry != null -> {
+                item != null -> {
                     item.network?.let { Text(it.uppercase(), color = Palette.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp) }
                     Text(item.displayName, color = Palette.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(2.dp))
@@ -166,7 +166,7 @@ private fun InfoArea(vm: AppViewModel, state: UiState, entry: HistoryEntry?, cha
 
 @Composable
 private fun Welcome(vm: AppViewModel, state: UiState, focus: FocusRequester) {
-    Column(Modifier.fillMaxWidth().padding(end = 48.dp, top = 24.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = 48.dp, top = 24.dp)) {
         Text("Welcome to Prism", color = Palette.Text, fontSize = 38.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(

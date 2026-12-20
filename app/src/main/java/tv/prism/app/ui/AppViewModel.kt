@@ -360,6 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun tune(channel: Channel) {
         val p = provider ?: return
+        player.resetPlaybackSpeed()
         _ui.update { it.copy(playing = channel) }
         // Only fullscreen viewing counts as "watched"; browsing previews doesn't.
         if (_ui.value.screen == Screen.Player) recordHistory(HistoryEntry(HistoryEntry.liveKey(channel.id), System.currentTimeMillis(), channelId = channel.id))
@@ -595,6 +596,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         startVod(item, season, episode, list, fromStart) { it.resolveEpisode(item, season, episode) }
     }
 
+    fun retryLive() {
+        val ch = _ui.value.playing ?: return
+        viewModelScope.launch { tune(ch) }
+    }
+
+    fun retryVod() {
+        val v = _ui.value.vod
+        val item = v.playing ?: return
+        val season = v.playingSeason
+        val episode = v.playingEpisode
+        if (season != null && episode != null) {
+            startVod(item, season, episode, v.playingEpisodes, fromStart = false) { it.resolveEpisode(item, season, episode) }
+        } else {
+            startVod(item, null, null, emptyList(), fromStart = false) { it.resolveVod(item) }
+        }
+    }
+
+    fun nextEpisodeOfPlaying(): VodEpisode? {
+        val v = _ui.value.vod
+        val ep = v.playingEpisode ?: return null
+        val idx = v.playingEpisodes.indexOfFirst { it.id == ep.id }
+        return if (idx >= 0) v.playingEpisodes.getOrNull(idx + 1) else null
+    }
+
     private fun startVod(
         item: VodItem, season: VodSeason?, episode: VodEpisode?, episodes: List<VodEpisode>, fromStart: Boolean,
         resolve: suspend (Provider) -> tv.prism.app.data.Stream,
@@ -625,7 +650,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val cachedTracks = SubtitleSearch.loadCachedTracks(getApplication(), subKey)
             player.setExternalSubtitles(cachedTracks)
             runCatching { resolve(p) }
-                .onSuccess { stream -> player.play(stream, start) }
+                .onSuccess { stream ->
+                    if (_ui.value.vod.playing?.id != item.id || _ui.value.vod.playingEpisode?.id != episode?.id) return@onSuccess
+                    // Expired VOD token (403/404/410) after a long pause gets one silent fresh link at the same spot.
+                    player.onLinkRejected = {
+                        viewModelScope.launch {
+                            val resumeAt = player.player.currentPosition.coerceAtLeast(start)
+                            val fresh = runCatching { resolve(p) }.getOrNull()
+                            if (fresh != null && _ui.value.vod.playing?.id == item.id && _ui.value.vod.playingEpisode?.id == episode?.id) {
+                                player.play(fresh, startMs = resumeAt, retry = true)
+                            } else if (_ui.value.vod.playing?.id == item.id) {
+                                playError.value = "This video isn't available right now"
+                            }
+                        }
+                    }
+                    player.play(stream, start)
+                }
                 .onFailure { e -> playError.value = e.message ?: "Couldn't open ${item.name}" }
         }
     }
@@ -633,8 +673,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun downloadedSubtitleCount(item: VodItem, episode: VodEpisode? = null): Int =
         SubtitleSearch.cachedAll(getApplication(), resumeKey(item, episode)).size
 
-    fun searchSubtitles(item: VodItem, season: VodSeason? = null, episode: VodEpisode? = null) {
-        val (clean, _) = SubtitleSearch.cleanTitle(item.displayName, item.year)
+    fun searchSubtitles(
+        item: VodItem,
+        season: VodSeason? = null,
+        episode: VodEpisode? = null,
+        customQuery: String? = null,
+    ) {
+        val rawSearch = customQuery?.trim()?.takeIf { it.isNotEmpty() } ?: item.displayName
+        val (clean, _) = SubtitleSearch.cleanTitle(rawSearch, if (customQuery == null) item.year else "")
         val label = clean + if (season != null && episode != null && season.number > 0) " S${season.number}E${episode.number}" else ""
         val key = resumeKey(item, episode)
         val alreadyIds = SubtitleSearch.cachedIds(getApplication(), key)
@@ -659,7 +705,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             downloadedIds = alreadyIds,
         )
         subtitleJob = viewModelScope.launch {
-            runCatching { SubtitleSearch.search(item.displayName, item.year, season?.number, episode?.number, videoFps = fps) }
+            runCatching {
+                SubtitleSearch.search(
+                    title = rawSearch,
+                    year = if (customQuery == null) item.year else "",
+                    season = season?.number,
+                    episode = episode?.number,
+                    videoFps = fps,
+                )
+            }
                 .onSuccess { list ->
                     _subtitleDownload.value = SubtitleDownloadState(
                         queryTitle = label,

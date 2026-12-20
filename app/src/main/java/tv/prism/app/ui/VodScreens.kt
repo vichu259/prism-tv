@@ -69,6 +69,7 @@ import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.delay
 import tv.prism.app.data.AddedDate
 import tv.prism.app.data.HistoryEntry
+import tv.prism.app.data.VodEpisode
 import tv.prism.app.data.VodItem
 import tv.prism.app.player.PlayState
 
@@ -390,6 +391,7 @@ private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<
                     }
                 },
                 onRetry = { vm.searchSubtitles(item) },
+                onCustomSearch = { q -> vm.searchSubtitles(item, customQuery = q) },
                 onClose = { subPanelOpen = false },
             )
         }
@@ -545,39 +547,38 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
     val playState by vm.player.state.collectAsState()
     val playerError by vm.player.error.collectAsState()
     val resolveError by vm.playError.collectAsState()
+    val ended by vm.player.ended.collectAsState()
     val focus = remember { FocusRequester() }
     var poke by remember { mutableIntStateOf(1) }
     var barVisible by remember { mutableStateOf(true) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
     var subDownloadOpen by remember { mutableStateOf(false) }
     var syncOpen by remember { mutableStateOf(false) }
+    var upNextDismissed by remember(item.id, state.vod.playingEpisode?.id) { mutableStateOf(false) }
     val subtitleTracks by vm.player.textTracks.collectAsState()
     val activeExternalSubId by vm.player.activeExternalSubId.collectAsState()
     val subtitleAppearance by vm.player.subtitleAppearance.collectAsState()
+    val aspectMode by vm.player.aspectMode.collectAsState()
+    val playbackSpeed by vm.player.playbackSpeed.collectAsState()
     val subState by vm.subtitleDownload.collectAsState()
+    val nextEp = remember(state.vod.playingEpisode?.id, state.vod.playingEpisodes) { vm.nextEpisodeOfPlaying() }
+    val showUpNext = ended && nextEp != null && !upNextDismissed && !panelOpen && !subDownloadOpen && !syncOpen
 
     BackHandler { vm.closeVodPlayer() }
-    LaunchedEffect(panelOpen, subDownloadOpen, syncOpen) {
-        if (!panelOpen && !subDownloadOpen && !syncOpen) runCatching { focus.requestFocus() }
+    LaunchedEffect(panelOpen, subDownloadOpen, syncOpen, showUpNext) {
+        if (!panelOpen && !subDownloadOpen && !syncOpen && !showUpNext) runCatching { focus.requestFocus() }
     }
     LaunchedEffect(poke) {
         barVisible = true
         delay(4_000)
         if (!paused) barVisible = false
     }
-    // Poll the clock for the progress bar, and save the resume point every so often.
+    // Periodically save resume position without recomposing VideoSurface every 500 ms.
     LaunchedEffect(item.id, state.vod.playingEpisode?.id) {
-        var ticks = 0
         while (true) {
-            val p = vm.player.player
-            position = p.currentPosition
-            duration = p.duration.coerceAtLeast(0)
-            paused = !p.playWhenReady
-            if (++ticks % 30 == 0) vm.saveVodPosition()
-            delay(500)
+            delay(15_000)
+            vm.saveVodPosition()
         }
     }
 
@@ -588,16 +589,19 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
             .focusRequester(focus)
             .focusable()
             .onKeyEvent { e ->
-                // While the subtitle panel or sync bar is open its controls handle the D-pad.
-                if (panelOpen || subDownloadOpen || syncOpen || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                // While the subtitle panel, sync bar, or Up Next card is open its controls handle the D-pad.
+                if (panelOpen || subDownloadOpen || syncOpen || showUpNext || e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val ne = e.nativeKeyEvent
                 // Holding a skip key speeds up: 10 s steps become 60 s after a moment.
                 val boost = if (ne.repeatCount > 5) 6 else 1
                 when (ne.keyCode) {
                     AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER,
-                    AndroidKey.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKey.KEYCODE_SPACE -> if (ne.repeatCount == 0) vm.player.togglePause()
-                    AndroidKey.KEYCODE_MEDIA_PLAY -> vm.player.player.play()
-                    AndroidKey.KEYCODE_MEDIA_PAUSE -> vm.player.player.pause()
+                    AndroidKey.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKey.KEYCODE_SPACE -> if (ne.repeatCount == 0) {
+                        vm.player.togglePause()
+                        paused = !vm.player.player.playWhenReady
+                    }
+                    AndroidKey.KEYCODE_MEDIA_PLAY -> { vm.player.player.play(); paused = false }
+                    AndroidKey.KEYCODE_MEDIA_PAUSE -> { vm.player.player.pause(); paused = true }
                     AndroidKey.KEYCODE_DPAD_LEFT, AndroidKey.KEYCODE_MEDIA_REWIND -> vm.player.seekBy(-10_000L * boost)
                     AndroidKey.KEYCODE_DPAD_RIGHT, AndroidKey.KEYCODE_MEDIA_FAST_FORWARD -> vm.player.seekBy(30_000L * boost)
                     AndroidKey.KEYCODE_CHANNEL_UP, AndroidKey.KEYCODE_MEDIA_NEXT -> vm.playAdjacentEpisode(+1)
@@ -610,58 +614,53 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
                 true
             },
     ) {
-        VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance)
+        VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance, aspectMode = aspectMode)
         SrtSubtitleOverlay(vm.player, subtitleAppearance)
 
         val err = resolveError ?: playerError
         if (err != null) {
-            Text(err, color = Palette.Error, fontSize = 22.sp, modifier = Modifier.align(Alignment.Center).padding(48.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.align(Alignment.Center).padding(48.dp),
+            ) {
+                Text(err, color = Palette.Error, fontSize = 20.sp)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { vm.retryVod() }) { Text("Try again") }
+            }
         } else if (playState == PlayState.Loading) {
             Text("Loading…", color = Palette.Text.copy(alpha = 0.8f), fontSize = 20.sp, modifier = Modifier.align(Alignment.Center))
         }
 
         AnimatedVisibility(
-            visible = !syncOpen && (barVisible || paused || err != null),
+            visible = !syncOpen && !showUpNext && (barVisible || paused || err != null),
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
-                    .padding(start = 48.dp, end = 48.dp, top = 80.dp, bottom = 32.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        item.displayName + (state.vod.playingEpisode?.let { ep ->
-                            listOfNotNull(state.vod.playingSeason?.number?.takeIf { it > 0 }?.let { "S$it" }, "E${ep.number}").joinToString("") +
-                                (ep.name.takeIf { n -> !n.startsWith("Episode") }?.let { "  $it" } ?: "")
-                        }?.let { "  ·  $it" } ?: ""),
-                        color = Palette.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
-                    CcBadge(subtitleTracks, externalActive = activeExternalSubId != null)
-                    if (paused) Text("  Paused", color = Palette.Accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.height(14.dp))
-                ProgressLine(if (duration > 0) position.toFloat() / duration else 0f)
-                Spacer(Modifier.height(8.dp))
-                Row {
-                    Text(formatTime(position), color = Palette.Muted, fontSize = 15.sp)
-                    Spacer(Modifier.weight(1f))
-                    if (duration > 0) Text("-" + formatTime(duration - position), color = Palette.Muted, fontSize = 15.sp)
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "OK Pause/Play    ◀ −10s    ▶ +30s (hold to go faster)    ▼ Subtitles & audio" +
-                        (if (state.vod.playingEpisode != null) "    CH+/CH− Next/previous episode" else "") + "    Back Close",
-                    color = Palette.Muted, fontSize = 13.sp,
-                )
-            }
+            VodBottomBar(
+                vm = vm,
+                item = item,
+                state = state,
+                subtitleTracks = subtitleTracks,
+                externalSubActive = activeExternalSubId != null,
+                playbackSpeed = playbackSpeed,
+                onPausedChanged = { paused = it },
+            )
+        }
+
+        if (showUpNext && nextEp != null) {
+            UpNextCard(
+                episode = nextEp,
+                seasonNumber = state.vod.playingSeason?.number ?: 0,
+                onPlayNow = { vm.playAdjacentEpisode(+1) },
+                onCancel = { upNextDismissed = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(48.dp),
+            )
         }
 
         if (panelOpen) {
             TrackPanel(
                 player = vm.player,
+                showPlaybackSpeed = true,
                 onDownloadSubtitles = {
                     panelOpen = false
                     subDownloadOpen = true
@@ -688,8 +687,125 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
                     }
                 },
                 onRetry = { vm.searchSubtitles(item, state.vod.playingSeason, state.vod.playingEpisode) },
+                onCustomSearch = { q -> vm.searchSubtitles(item, state.vod.playingSeason, state.vod.playingEpisode, customQuery = q) },
                 onClose = { subDownloadOpen = false },
             )
+        }
+    }
+}
+
+/** Isolated progress bar so 500 ms clock ticks never recompose VideoSurface. */
+@Composable
+private fun VodBottomBar(
+    vm: AppViewModel,
+    item: VodItem,
+    state: UiState,
+    subtitleTracks: List<tv.prism.app.player.TrackOption>,
+    externalSubActive: Boolean,
+    playbackSpeed: Float,
+    onPausedChanged: (Boolean) -> Unit,
+) {
+    var position by remember { mutableLongStateOf(vm.player.player.currentPosition.coerceAtLeast(0)) }
+    var buffered by remember { mutableLongStateOf(vm.player.player.bufferedPosition.coerceAtLeast(0)) }
+    var duration by remember { mutableLongStateOf(vm.player.player.duration.coerceAtLeast(0)) }
+    var paused by remember { mutableStateOf(!vm.player.player.playWhenReady) }
+
+    LaunchedEffect(item.id, state.vod.playingEpisode?.id) {
+        while (true) {
+            val p = vm.player.player
+            position = p.currentPosition.coerceAtLeast(0)
+            buffered = p.bufferedPosition.coerceAtLeast(0)
+            duration = p.duration.coerceAtLeast(0)
+            val nowPaused = !p.playWhenReady
+            if (nowPaused != paused) {
+                paused = nowPaused
+                onPausedChanged(nowPaused)
+            }
+            delay(500)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
+            .padding(start = 48.dp, end = 48.dp, top = 80.dp, bottom = 32.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                item.displayName + (state.vod.playingEpisode?.let { ep ->
+                    listOfNotNull(state.vod.playingSeason?.number?.takeIf { it > 0 }?.let { "S$it" }, "E${ep.number}").joinToString("") +
+                        (ep.name.takeIf { n -> !n.startsWith("Episode") }?.let { "  $it" } ?: "")
+                }?.let { "  ·  $it" } ?: ""),
+                color = Palette.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            if (kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f) {
+                Text(
+                    "%.2g×".format(java.util.Locale.US, playbackSpeed),
+                    color = Palette.Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(end = 10.dp),
+                )
+            }
+            CcBadge(subtitleTracks, externalActive = externalSubActive)
+            if (paused) Text("  Paused", color = Palette.Accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(14.dp))
+        ProgressLine(
+            fraction = if (duration > 0) position.toFloat() / duration else 0f,
+            buffered = if (duration > 0) buffered.toFloat() / duration else 0f,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row {
+            Text(formatTime(position), color = Palette.Muted, fontSize = 15.sp)
+            Spacer(Modifier.weight(1f))
+            if (duration > 0) Text("-" + formatTime(duration - position), color = Palette.Muted, fontSize = 15.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "OK Pause/Play    ◀ −10s    ▶ +30s (hold to go faster)    ▼ Subtitles, speed & aspect" +
+                (if (state.vod.playingEpisode != null) "    CH+/CH− Next/previous episode" else "") + "    Back Close",
+            color = Palette.Muted, fontSize = 13.sp,
+        )
+    }
+}
+
+/** Auto-play countdown card shown when a series episode finishes. */
+@Composable
+private fun UpNextCard(
+    episode: VodEpisode,
+    seasonNumber: Int,
+    onPlayNow: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val playFocus = remember { FocusRequester() }
+    var secondsLeft by remember(episode.id) { mutableIntStateOf(10) }
+
+    LaunchedEffect(episode.id) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { playFocus.requestFocus() }
+        while (secondsLeft > 0) {
+            delay(1_000)
+            secondsLeft--
+        }
+        onPlayNow()
+    }
+
+    Column(
+        modifier
+            .width(380.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black.copy(alpha = 0.90f))
+            .padding(22.dp),
+    ) {
+        Text("UP NEXT IN ${secondsLeft}S", color = Palette.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        Spacer(Modifier.height(6.dp))
+        val tag = listOfNotNull(seasonNumber.takeIf { it > 0 }?.let { "S$it" }, "E${episode.number}").joinToString(" · ")
+        Text("$tag  ${episode.name}", color = Palette.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onPlayNow, modifier = Modifier.focusRequester(playFocus)) { Text("▶  Play now") }
+            OutlinedButton(onClick = onCancel) { Text("Cancel") }
         }
     }
 }

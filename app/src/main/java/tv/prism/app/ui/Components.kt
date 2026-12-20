@@ -120,9 +120,19 @@ fun Logo(url: String?, name: String, size: Dp, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, color: Color = Palette.Accent) {
-    Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.12f))) {
-        Box(Modifier.fillMaxWidth(fraction).height(3.dp).background(color))
+fun ProgressLine(
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    color: Color = Palette.Accent,
+    buffered: Float = 0f,
+) {
+    val prog = fraction.coerceIn(0f, 1f)
+    val buf = buffered.coerceIn(prog, 1f)
+    Box(modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.14f))) {
+        if (buf > prog) {
+            Box(Modifier.fillMaxWidth(buf).height(4.dp).background(Color.White.copy(alpha = 0.30f)))
+        }
+        Box(Modifier.fillMaxWidth(prog).height(4.dp).background(color))
     }
 }
 

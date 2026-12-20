@@ -52,9 +52,29 @@ enum class SubtitleStyle(val label: String) {
     HighContrast("Yellow on black box"),
 }
 
+enum class SubtitlePosition(val label: String, val bottomPaddingDp: Int, val bottomFraction: Float) {
+    Low("Low", 32, 0.04f),
+    Medium("Medium", 56, 0.08f),
+    High("High", 112, 0.16f),
+}
+
+enum class AspectMode(val label: String) {
+    Fit("Fit (original)"),
+    Zoom("Zoom (crop bars)"),
+    Fill("Stretch to fill"),
+}
+
+/** Optional manual speed override when a subtitle's FPS tag is wrong or missing. */
+enum class SubtitleSpeed(val label: String, val fixedScale: Double?) {
+    Auto("Auto", null),
+    PalToFilm("25→23.98 (slower)", 25.0 / 23.976),
+    FilmToPal("23.98→25 (faster)", 23.976 / 25.0),
+}
+
 data class SubtitleAppearance(
     val size: SubtitleSize = SubtitleSize.Normal,
     val style: SubtitleStyle = SubtitleStyle.Boxed,
+    val position: SubtitlePosition = SubtitlePosition.Low,
 )
 
 /** Technical details of the currently playing video (resolution, FPS, duration, filename). */
@@ -83,7 +103,7 @@ data class VideoInfo(
 @OptIn(UnstableApi::class)
 class PlayerManager(context: Context) {
     private val appContext = context.applicationContext
-    private val dataSource = OkHttpDataSource.Factory(Http.client)
+    private val dataSource = OkHttpDataSource.Factory(Http.mediaClient)
     private val prefs = context.getSharedPreferences("prism_player", Context.MODE_PRIVATE)
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
@@ -92,9 +112,13 @@ class PlayerManager(context: Context) {
             DefaultRenderersFactory(context).setEnableDecoderFallback(true),
         )
         .setLoadControl(
-            // Start after 1 s of data instead of 2.5 s: faster zapping. Capped buffer for 1 GB TVs.
+            // Fast 1.5 s start for live zapping, generous 25–60 s ahead buffer (prioritizing time over
+            // ExoPlayer's small 13 MB default byte cap) so bursty 1080p/4K IPTV VOD streams don't stall-loop,
+            // plus a 10 s back-buffer for instant −10 s rewinds.
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(8_000, 30_000, 1_000, 2_000)
+                .setBufferDurationsMs(25_000, 60_000, 1_500, 5_000)
+                .setBackBuffer(10_000, false)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build(),
         )
         .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSource)))
@@ -110,6 +134,39 @@ class PlayerManager(context: Context) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _ended = MutableStateFlow(false)
+    val ended: StateFlow<Boolean> = _ended.asStateFlow()
+
+    private val _aspectMode = MutableStateFlow(
+        AspectMode.entries.firstOrNull { it.name == prefs.getString("aspect_mode", null) } ?: AspectMode.Fit,
+    )
+    val aspectMode: StateFlow<AspectMode> = _aspectMode.asStateFlow()
+
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    fun cycleAspectMode() {
+        val modes = AspectMode.entries
+        val next = modes[(modes.indexOf(_aspectMode.value) + 1) % modes.size]
+        prefs.edit().putString("aspect_mode", next.name).apply()
+        _aspectMode.value = next
+    }
+
+    fun cyclePlaybackSpeed() {
+        val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - _playbackSpeed.value) < 0.05f }
+        val next = speeds[(idx + 1) % speeds.size]
+        _playbackSpeed.value = next
+        player.setPlaybackSpeed(next)
+    }
+
+    fun resetPlaybackSpeed() {
+        if (_playbackSpeed.value != 1.0f) {
+            _playbackSpeed.value = 1.0f
+            player.setPlaybackSpeed(1.0f)
+        }
+    }
+
     /** Subtitle and audio choices for what's playing now; empty until the stream's tracks are known. */
     private val _textTracks = MutableStateFlow<List<TrackOption>>(emptyList())
     val textTracks: StateFlow<List<TrackOption>> = _textTracks.asStateFlow()
@@ -120,6 +177,7 @@ class PlayerManager(context: Context) {
         SubtitleAppearance(
             size = SubtitleSize.entries.firstOrNull { it.name == prefs.getString("sub_size", null) } ?: SubtitleSize.Normal,
             style = SubtitleStyle.entries.firstOrNull { it.name == prefs.getString("sub_style", null) } ?: SubtitleStyle.Boxed,
+            position = SubtitlePosition.entries.firstOrNull { it.name == prefs.getString("sub_pos", null) } ?: SubtitlePosition.Low,
         ),
     )
     val subtitleAppearance: StateFlow<SubtitleAppearance> = _subtitleAppearance.asStateFlow()
@@ -138,6 +196,13 @@ class PlayerManager(context: Context) {
         _subtitleAppearance.value = _subtitleAppearance.value.copy(style = next)
     }
 
+    fun cycleSubtitlePosition() {
+        val positions = SubtitlePosition.entries
+        val next = positions[(positions.indexOf(_subtitleAppearance.value.position) + 1) % positions.size]
+        prefs.edit().putString("sub_pos", next.name).apply()
+        _subtitleAppearance.value = _subtitleAppearance.value.copy(position = next)
+    }
+
     private val _externalSubtitles = MutableStateFlow<List<ExternalSubtitleTrack>>(emptyList())
     val externalSubtitles: StateFlow<List<ExternalSubtitleTrack>> = _externalSubtitles.asStateFlow()
 
@@ -146,6 +211,36 @@ class PlayerManager(context: Context) {
 
     private val _subtitleOffsetMs = MutableStateFlow(0L)
     val subtitleOffsetMs: StateFlow<Long> = _subtitleOffsetMs.asStateFlow()
+
+    private val _subtitleSpeed = MutableStateFlow(SubtitleSpeed.Auto)
+    val subtitleSpeed: StateFlow<SubtitleSpeed> = _subtitleSpeed.asStateFlow()
+
+    /** Effective FPS scale for the active external subtitle (manual override or Auto FPS). */
+    fun effectiveFpsScale(subFps: Float): Double {
+        _subtitleSpeed.value.fixedScale?.let { return it }
+        val vFps = player.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
+        return SubtitleSearch.fpsScale(subFps, vFps)
+    }
+
+    /** Cycle speed mode while keeping the current subtitle line anchored at the current playback position. */
+    fun cycleSubtitleSpeed() {
+        val id = _activeExternalSubId.value ?: return
+        val track = _externalSubtitles.value.firstOrNull { it.id == id } ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val oldScale = effectiveFpsScale(track.fps)
+        val oldOffset = _subtitleOffsetMs.value
+        val modes = SubtitleSpeed.entries
+        val nextMode = modes[(modes.indexOf(_subtitleSpeed.value) + 1) % modes.size]
+        _subtitleSpeed.value = nextMode
+        saveSpeed(id, nextMode)
+        val newScale = effectiveFpsScale(track.fps)
+        if (oldScale != newScale && pos > 0L) {
+            val srtTime = (pos - oldOffset) / oldScale
+            val anchored = (pos - (srtTime * newScale).toLong()).coerceIn(-300_000L, 300_000L)
+            _subtitleOffsetMs.value = anchored
+            saveSync(id, anchored)
+        }
+    }
 
     /** Technical details of the active video (resolution, FPS, duration) to help pick matching subtitles. */
     fun currentVideoInfo(): VideoInfo? {
@@ -169,30 +264,63 @@ class PlayerManager(context: Context) {
 
     /** Shift the active downloaded .srt subtitle earlier (negative) or later (positive) — live, zero reload. */
     fun shiftSubtitleSync(deltaMs: Long) {
-        if (_activeExternalSubId.value == null) return
-        _subtitleOffsetMs.value = (_subtitleOffsetMs.value + deltaMs).coerceIn(-300_000L, 300_000L)
+        val id = _activeExternalSubId.value ?: return
+        val next = (_subtitleOffsetMs.value + deltaMs).coerceIn(-300_000L, 300_000L)
+        _subtitleOffsetMs.value = next
+        saveSync(id, next)
     }
 
     /** Set an exact sync offset (e.g., snapping a dialogue line to the current video timestamp). */
     fun setSubtitleSync(offsetMs: Long) {
-        if (_activeExternalSubId.value == null) return
-        _subtitleOffsetMs.value = offsetMs.coerceIn(-300_000L, 300_000L)
+        val id = _activeExternalSubId.value ?: return
+        val clamped = offsetMs.coerceIn(-300_000L, 300_000L)
+        _subtitleOffsetMs.value = clamped
+        saveSync(id, clamped)
     }
 
     fun resetSubtitleSync() {
+        val id = _activeExternalSubId.value
         _subtitleOffsetMs.value = 0L
+        _subtitleSpeed.value = SubtitleSpeed.Auto
+        if (id != null) {
+            saveSync(id, 0L)
+            saveSpeed(id, SubtitleSpeed.Auto)
+        }
+    }
+
+    private fun syncKey(id: String) = "sync_$id"
+    private fun speedKey(id: String) = "speed_$id"
+
+    private fun loadSavedSync(id: String): Long = prefs.getLong(syncKey(id), 0L)
+
+    private fun loadSavedSpeed(id: String): SubtitleSpeed =
+        SubtitleSpeed.entries.firstOrNull { it.name == prefs.getString(speedKey(id), null) } ?: SubtitleSpeed.Auto
+
+    private fun saveSync(id: String, offsetMs: Long) {
+        prefs.edit().apply {
+            if (offsetMs == 0L) remove(syncKey(id)) else putLong(syncKey(id), offsetMs)
+        }.apply()
+    }
+
+    private fun saveSpeed(id: String, speed: SubtitleSpeed) {
+        prefs.edit().apply {
+            if (speed == SubtitleSpeed.Auto) remove(speedKey(id)) else putString(speedKey(id), speed.name)
+        }.apply()
     }
 
     /** Load cached downloaded subtitles for a VOD stream without touching ExoPlayer's MediaSource. */
     fun setExternalSubtitles(tracks: List<ExternalSubtitleTrack>) {
         _externalSubtitles.value = tracks
-        _subtitleOffsetMs.value = 0L
         if (subtitlesOn && tracks.isNotEmpty()) {
             val pick = tracks.firstOrNull { it.language == subtitleLanguage } ?: tracks.first()
             _activeExternalSubId.value = pick.id
+            _subtitleOffsetMs.value = loadSavedSync(pick.id)
+            _subtitleSpeed.value = loadSavedSpeed(pick.id)
             disableEmbeddedText()
         } else {
             _activeExternalSubId.value = null
+            _subtitleOffsetMs.value = 0L
+            _subtitleSpeed.value = SubtitleSpeed.Auto
         }
     }
 
@@ -201,7 +329,8 @@ class PlayerManager(context: Context) {
         val list = listOf(track) + _externalSubtitles.value.filterNot { it.id == track.id }
         _externalSubtitles.value = list
         _activeExternalSubId.value = track.id
-        _subtitleOffsetMs.value = 0L
+        _subtitleOffsetMs.value = loadSavedSync(track.id)
+        _subtitleSpeed.value = loadSavedSpeed(track.id)
         subtitlesOn = true
         subtitleLanguage = track.language
         disableEmbeddedText()
@@ -211,7 +340,8 @@ class PlayerManager(context: Context) {
     fun selectExternalSubtitle(id: String) {
         val track = _externalSubtitles.value.firstOrNull { it.id == id } ?: return
         _activeExternalSubId.value = track.id
-        _subtitleOffsetMs.value = 0L
+        _subtitleOffsetMs.value = loadSavedSync(track.id)
+        _subtitleSpeed.value = loadSavedSpeed(track.id)
         subtitlesOn = true
         subtitleLanguage = track.language
         disableEmbeddedText()
@@ -220,10 +350,13 @@ class PlayerManager(context: Context) {
     /** Delete a downloaded .srt track from disk and memory without interrupting playback. */
     fun removeExternalSubtitle(id: String) {
         SubtitleSearch.deleteCached(appContext, id)
+        saveSync(id, 0L)
+        saveSpeed(id, SubtitleSpeed.Auto)
         _externalSubtitles.value = _externalSubtitles.value.filterNot { it.id == id }
         if (_activeExternalSubId.value == id) {
             _activeExternalSubId.value = null
             _subtitleOffsetMs.value = 0L
+            _subtitleSpeed.value = SubtitleSpeed.Auto
         }
     }
 
@@ -262,7 +395,7 @@ class PlayerManager(context: Context) {
     fun play(stream: Stream, startMs: Long = 0, retry: Boolean = false) {
         if (!retry) {
             relinked = false
-            _subtitleOffsetMs.value = 0L
+            if (_activeExternalSubId.value == null) _subtitleOffsetMs.value = 0L
         }
         current = stream
         triedFallback = false
@@ -287,6 +420,7 @@ class PlayerManager(context: Context) {
 
     private fun start(url: String, stream: Stream, startMs: Long = 0) {
         _error.value = null
+        _ended.value = false
         _state.value = PlayState.Loading
         dataSource.setDefaultRequestProperties(stream.headers)
         dataSource.setUserAgent(stream.headers["User-Agent"])
@@ -404,9 +538,11 @@ class PlayerManager(context: Context) {
     fun stop() {
         current = null
         onLinkRejected = null
+        _ended.value = false
         _externalSubtitles.value = emptyList()
         _activeExternalSubId.value = null
         _subtitleOffsetMs.value = 0L
+        resetPlaybackSpeed()
         player.stop()
         player.clearMediaItems()
         _state.value = PlayState.Idle
@@ -420,7 +556,8 @@ class PlayerManager(context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_BUFFERING -> if (_state.value != PlayState.Error) _state.value = PlayState.Loading
-                Player.STATE_READY -> { _state.value = PlayState.Playing; retries = 0 }
+                Player.STATE_READY -> { _state.value = PlayState.Playing; _ended.value = false; retries = 0 }
+                Player.STATE_ENDED -> { _ended.value = true }
                 else -> Unit
             }
         }

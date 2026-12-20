@@ -45,14 +45,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Button
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
+import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import tv.prism.app.data.RemoteSubtitle
 import tv.prism.app.data.SubtitleSearch
 import tv.prism.app.player.PlayerManager
 import tv.prism.app.player.SubtitleAppearance
+import tv.prism.app.player.SubtitleSpeed
 import tv.prism.app.player.SubtitleStyle
 import tv.prism.app.player.TrackOption
 
@@ -63,6 +66,7 @@ import tv.prism.app.player.TrackOption
 @Composable
 fun TrackPanel(
     player: PlayerManager,
+    showPlaybackSpeed: Boolean = false,
     onDownloadSubtitles: (() -> Unit)? = null,
     onOpenSync: (() -> Unit)? = null,
     onClose: () -> Unit,
@@ -72,6 +76,8 @@ fun TrackPanel(
     val externalSubs by player.externalSubtitles.collectAsState()
     val activeExternalId by player.activeExternalSubId.collectAsState()
     val appearance by player.subtitleAppearance.collectAsState()
+    val aspectMode by player.aspectMode.collectAsState()
+    val playbackSpeed by player.playbackSpeed.collectAsState()
     val offsetMs by player.subtitleOffsetMs.collectAsState()
     val canSync = activeExternalId != null
     val start = remember { FocusRequester() }
@@ -146,6 +152,15 @@ fun TrackPanel(
                     colors = ListItemDefaults.colors(contentColor = Palette.Text),
                 )
             }
+            item {
+                ListItem(
+                    selected = false,
+                    onClick = { player.cycleSubtitlePosition() },
+                    headlineContent = { Text("Position", fontSize = 16.sp) },
+                    trailingContent = { Text(appearance.position.label, fontSize = 14.sp, color = Palette.Accent) },
+                    colors = ListItemDefaults.colors(contentColor = Palette.Text),
+                )
+            }
             if (canSync && onOpenSync != null) {
                 item {
                     val label = formatOffset(offsetMs)
@@ -155,6 +170,33 @@ fun TrackPanel(
                         headlineContent = { Text("Sync subtitles…", fontSize = 16.sp, color = Palette.Accent) },
                         supportingContent = { Text("See dialogue lines & snap to audio", fontSize = 12.sp, color = Palette.Muted) },
                         trailingContent = { Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.Accent) },
+                        colors = ListItemDefaults.colors(
+                            selectedContainerColor = Palette.PanelHi,
+                            selectedContentColor = Palette.Text,
+                            contentColor = Palette.Text,
+                        ),
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(14.dp)); PanelHeader("Video") }
+            item {
+                ListItem(
+                    selected = false,
+                    onClick = { player.cycleAspectMode() },
+                    headlineContent = { Text("Aspect ratio", fontSize = 16.sp) },
+                    supportingContent = { Text(aspectMode.label, fontSize = 12.sp, color = Palette.Muted) },
+                    trailingContent = { Text("›", fontSize = 18.sp, color = Palette.Muted) },
+                    colors = ListItemDefaults.colors(contentColor = Palette.Text),
+                )
+            }
+            if (showPlaybackSpeed) {
+                item {
+                    val speedLabel = if (kotlin.math.abs(playbackSpeed - 1.0f) < 0.05f) "1.0×" else "%.2g×".format(java.util.Locale.US, playbackSpeed)
+                    ListItem(
+                        selected = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
+                        onClick = { player.cyclePlaybackSpeed() },
+                        headlineContent = { Text("Playback speed", fontSize = 16.sp) },
+                        trailingContent = { Text(speedLabel, fontSize = 14.sp, color = Palette.Accent) },
                         colors = ListItemDefaults.colors(
                             selectedContainerColor = Palette.PanelHi,
                             selectedContentColor = Palette.Text,
@@ -210,18 +252,18 @@ fun SrtSubtitleOverlay(player: PlayerManager, appearance: SubtitleAppearance, mo
     val externalSubs by player.externalSubtitles.collectAsState()
     val activeId by player.activeExternalSubId.collectAsState()
     val offsetMs by player.subtitleOffsetMs.collectAsState()
+    val speedMode by player.subtitleSpeed.collectAsState()
     val activeTrack = remember(externalSubs, activeId) { externalSubs.firstOrNull { it.id == activeId } }
     var cueText by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(activeTrack, offsetMs) {
+    LaunchedEffect(activeTrack, offsetMs, speedMode) {
         if (activeTrack == null) {
             cueText = null
             return@LaunchedEffect
         }
         while (true) {
             val pos = player.player.currentPosition
-            val vFps = player.player.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
-            val scale = SubtitleSearch.fpsScale(activeTrack.fps, vFps)
+            val scale = player.effectiveFpsScale(activeTrack.fps)
             cueText = SubtitleSearch.activeText(activeTrack.cues, pos, offsetMs, scale)
             delay(120)
         }
@@ -246,7 +288,7 @@ fun SrtSubtitleOverlay(player: PlayerManager, appearance: SubtitleAppearance, mo
     }
 
     Box(
-        modifier = modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 48.dp),
+        modifier = modifier.fillMaxSize().padding(start = 64.dp, end = 64.dp, bottom = appearance.position.bottomPaddingDp.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
@@ -290,12 +332,15 @@ fun SubtitleDownloadPanel(
     state: SubtitleDownloadState,
     onSelect: (RemoteSubtitle) -> Unit,
     onRetry: () -> Unit,
+    onCustomSearch: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val firstItem = remember { FocusRequester() }
-    BackHandler { onClose() }
-    LaunchedEffect(state.searching, state.results.size, state.error) {
-        if (!state.searching) {
+    var editingQuery by remember { mutableStateOf(false) }
+    var customQuery by remember(state.queryTitle) { mutableStateOf(state.queryTitle) }
+    BackHandler { if (editingQuery) editingQuery = false else onClose() }
+    LaunchedEffect(state.searching, state.results.size, state.error, editingQuery) {
+        if (!state.searching && !editingQuery) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching { firstItem.requestFocus() }
         }
@@ -318,6 +363,40 @@ fun SubtitleDownloadPanel(
                         Spacer(Modifier.height(4.dp))
                         Text(state.videoInfoLine, color = Palette.Accent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
+                }
+            }
+            if (editingQuery) {
+                item {
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        TvTextField(
+                            label = "Search movie or show title",
+                            value = customQuery,
+                            onValueChange = { customQuery = it },
+                            placeholder = "Enter title (e.g. Inception)",
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = {
+                                if (customQuery.isNotBlank()) {
+                                    editingQuery = false
+                                    onCustomSearch(customQuery.trim())
+                                }
+                            }) { Text("Search") }
+                            OutlinedButton(onClick = { editingQuery = false }) { Text("Cancel") }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    ListItem(
+                        selected = false,
+                        onClick = { editingQuery = true },
+                        headlineContent = { Text("✎  Edit search title…", fontSize = 15.sp, color = Palette.Accent) },
+                        supportingContent = { Text("Searching: \"${state.queryTitle}\"", fontSize = 12.sp, color = Palette.Muted) },
+                        colors = ListItemDefaults.colors(contentColor = Palette.Text),
+                        modifier = if (state.results.isEmpty() && !state.searching) Modifier.focusRequester(firstItem) else Modifier,
+                    )
                 }
             }
             when {
@@ -422,6 +501,7 @@ fun SubtitleSyncOverlay(player: PlayerManager, onClose: () -> Unit) {
     val externalSubs by player.externalSubtitles.collectAsState()
     val activeId by player.activeExternalSubId.collectAsState()
     val offsetMs by player.subtitleOffsetMs.collectAsState()
+    val speedMode by player.subtitleSpeed.collectAsState()
     val activeTrack = remember(externalSubs, activeId) { externalSubs.firstOrNull { it.id == activeId } }
     val focus = remember { FocusRequester() }
     var posMs by remember { mutableLongStateOf(player.player.currentPosition) }
@@ -443,7 +523,7 @@ fun SubtitleSyncOverlay(player: PlayerManager, onClose: () -> Unit) {
 
     val track = activeTrack ?: return
     val videoFps = player.player.videoFormat?.frameRate?.takeIf { it > 0f } ?: 0f
-    val fpsScale = remember(track.fps, videoFps) { SubtitleSearch.fpsScale(track.fps, videoFps) }
+    val fpsScale = remember(track.fps, videoFps, speedMode) { player.effectiveFpsScale(track.fps) }
     val nearby = remember(track, posMs, offsetMs, fpsScale) { SubtitleSearch.nearbyCues(track.cues, posMs, offsetMs, fpsScale) }
 
     Box(
@@ -463,6 +543,8 @@ fun SubtitleSyncOverlay(player: PlayerManager, onClose: () -> Unit) {
                     AndroidKey.KEYCODE_DPAD_DOWN -> nearby.next?.let { player.setSubtitleSync(now - (it.startMs * fpsScale).toLong()) }
                     AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER,
                     AndroidKey.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKey.KEYCODE_SPACE -> if (ne.repeatCount == 0) player.togglePause()
+                    AndroidKey.KEYCODE_CHANNEL_UP, AndroidKey.KEYCODE_CHANNEL_DOWN,
+                    AndroidKey.KEYCODE_MENU, AndroidKey.KEYCODE_1, AndroidKey.KEYCODE_NUMPAD_1 -> if (ne.repeatCount == 0) player.cycleSubtitleSpeed()
                     AndroidKey.KEYCODE_0, AndroidKey.KEYCODE_NUMPAD_0 -> player.resetSubtitleSync()
                     else -> return@onKeyEvent false
                 }
@@ -482,15 +564,18 @@ fun SubtitleSyncOverlay(player: PlayerManager, onClose: () -> Unit) {
                 Text("SYNC SUBTITLES", color = Palette.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Spacer(Modifier.width(14.dp))
                 Text(formatOffset(offsetMs), color = Palette.Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                if (fpsScale != 1.0) {
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "Auto FPS %.2f→%.2f".format(java.util.Locale.US, track.fps, videoFps),
-                        color = Palette.Accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                Spacer(Modifier.width(12.dp))
+                val speedTag = when {
+                    speedMode != SubtitleSpeed.Auto -> "Speed: ${speedMode.label}"
+                    fpsScale != 1.0 -> "Auto FPS %.2f→%.2f".format(java.util.Locale.US, track.fps, videoFps)
+                    else -> "Speed: Auto"
                 }
+                Text(
+                    speedTag,
+                    color = if (speedMode != SubtitleSpeed.Auto || fpsScale != 1.0) Palette.Accent else Palette.Muted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 if (paused) {
                     Spacer(Modifier.width(12.dp))
                     Text("PAUSED", color = Palette.Fav, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -519,7 +604,7 @@ fun SubtitleSyncOverlay(player: PlayerManager, onClose: () -> Unit) {
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "▲▼ Snap to line    ◀▶ ±0.5s (hold for 2s)    OK Pause/Play    0 Reset    Back Done",
+                "▲▼ Snap to line    ◀▶ ±0.5s    CH+/Menu Speed (24↔25fps)    OK Pause    0 Reset    Back Done",
                 color = Palette.Muted,
                 fontSize = 12.sp,
             )

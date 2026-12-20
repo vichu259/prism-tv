@@ -3,6 +3,7 @@ package tv.prism.app.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -39,6 +40,16 @@ object Http {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    /** Dedicated HTTP/1.1 client for video streams so IPTV media never shares pools with API/EPG/subtitles. */
+    val mediaClient: OkHttpClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .retryOnConnectionFailure(true)
         .build()
 

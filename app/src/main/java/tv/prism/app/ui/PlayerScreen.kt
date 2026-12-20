@@ -45,10 +45,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import tv.prism.app.player.AspectMode
 import tv.prism.app.player.PlayState
 import tv.prism.app.player.SubtitleAppearance
 import tv.prism.app.player.SubtitleStyle
@@ -65,6 +68,7 @@ fun PlayerScreen(vm: AppViewModel, state: UiState) {
     var panelOpen by remember { mutableStateOf(false) }
     val subtitleTracks by vm.player.textTracks.collectAsState()
     val subtitleAppearance by vm.player.subtitleAppearance.collectAsState()
+    val aspectMode by vm.player.aspectMode.collectAsState()
 
     BackHandler { vm.closePlayer() }
     // Back to the video (and its keys) whenever the subtitle panel closes.
@@ -104,11 +108,18 @@ fun PlayerScreen(vm: AppViewModel, state: UiState) {
                 true
             },
     ) {
-        VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance)
+        VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance, aspectMode = aspectMode)
 
         val err = resolveError ?: playerError
         if (err != null) {
-            Text(err, color = Palette.Error, fontSize = 22.sp, modifier = Modifier.align(Alignment.Center).padding(48.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.align(Alignment.Center).padding(48.dp),
+            ) {
+                Text(err, color = Palette.Error, fontSize = 20.sp)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { vm.retryLive() }) { Text("Try again") }
+            }
         } else if (playState == PlayState.Loading) {
             Text("Tuning…", color = Palette.Text.copy(alpha = 0.8f), fontSize = 20.sp, modifier = Modifier.align(Alignment.Center))
         }
@@ -175,21 +186,41 @@ fun VideoSurface(
     modifier: Modifier = Modifier,
     showSubtitles: Boolean = true,
     subtitleAppearance: SubtitleAppearance = SubtitleAppearance(),
+    aspectMode: AspectMode = AspectMode.Fit,
 ) {
+    val configKey = Triple(showSubtitles, subtitleAppearance, aspectMode)
     AndroidView(
         factory = { ctx ->
             // Inflated from XML: the surface type (TextureView, see player_view.xml) can't be set in code.
             (android.view.LayoutInflater.from(ctx).inflate(tv.prism.app.R.layout.player_view, null) as PlayerView).apply {
-                subtitleView?.applySubtitleAppearance(showSubtitles, subtitleAppearance)
+                applyVideoConfig(showSubtitles, subtitleAppearance, aspectMode)
+                tag = configKey
                 this.player = player
             }
         },
         update = { view ->
-            view.subtitleView?.applySubtitleAppearance(showSubtitles, subtitleAppearance)
+            if (view.tag != configKey) {
+                view.applyVideoConfig(showSubtitles, subtitleAppearance, aspectMode)
+                view.tag = configKey
+            }
         },
         onRelease = { it.player = null },
         modifier = modifier,
     )
+}
+
+@OptIn(UnstableApi::class)
+private fun PlayerView.applyVideoConfig(
+    showSubtitles: Boolean,
+    appearance: SubtitleAppearance,
+    aspectMode: AspectMode,
+) {
+    resizeMode = when (aspectMode) {
+        AspectMode.Fit -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        AspectMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        AspectMode.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    }
+    subtitleView?.applySubtitleAppearance(showSubtitles, appearance)
 }
 
 @OptIn(UnstableApi::class)
@@ -222,5 +253,5 @@ private fun androidx.media3.ui.SubtitleView.applySubtitleAppearance(
     }
     setStyle(caption)
     setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.size.scale)
-    setBottomPaddingFraction(0.06f)
+    setBottomPaddingFraction(appearance.position.bottomFraction)
 }
