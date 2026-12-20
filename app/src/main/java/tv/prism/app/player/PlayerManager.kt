@@ -20,9 +20,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import tv.prism.app.data.ExternalSubtitleTrack
 import tv.prism.app.data.Http
 import tv.prism.app.data.Stream
 import tv.prism.app.data.SubtitleFile
+import tv.prism.app.data.SubtitleSearch
 
 /** One subtitle or audio choice offered by the current stream. */
 data class TrackOption(
@@ -55,12 +57,32 @@ data class SubtitleAppearance(
     val style: SubtitleStyle = SubtitleStyle.Boxed,
 )
 
+/** Technical details of the currently playing video (resolution, FPS, duration, filename). */
+data class VideoInfo(
+    val width: Int,
+    val height: Int,
+    val fps: Float,
+    val durationMs: Long,
+    val filename: String?,
+) {
+    fun summary(): String = listOfNotNull(
+        if (width > 0 && height > 0) "${height}p (${width}×${height})" else null,
+        if (fps > 0f) "%.2f fps".format(java.util.Locale.US, fps).removeSuffix(".00 fps").let { if (it.endsWith("fps")) it else "$it fps" } else null,
+        durationMs.takeIf { it > 0L }?.let { ms ->
+            val min = (ms / 60_000L).toInt()
+            if (min >= 60) "${min / 60}h ${min % 60}m" else "${min}m"
+        },
+        filename?.takeIf { it.isNotBlank() },
+    ).joinToString("  ·  ")
+}
+
 /**
  * One ExoPlayer for the whole app. Preview and fullscreen attach their PlayerView to it, so
  * going fullscreen is instant and never re-buffers.
  */
 @OptIn(UnstableApi::class)
 class PlayerManager(context: Context) {
+    private val appContext = context.applicationContext
     private val dataSource = OkHttpDataSource.Factory(Http.client)
     private val prefs = context.getSharedPreferences("prism_player", Context.MODE_PRIVATE)
 
@@ -116,6 +138,101 @@ class PlayerManager(context: Context) {
         _subtitleAppearance.value = _subtitleAppearance.value.copy(style = next)
     }
 
+    private val _externalSubtitles = MutableStateFlow<List<ExternalSubtitleTrack>>(emptyList())
+    val externalSubtitles: StateFlow<List<ExternalSubtitleTrack>> = _externalSubtitles.asStateFlow()
+
+    private val _activeExternalSubId = MutableStateFlow<String?>(null)
+    val activeExternalSubId: StateFlow<String?> = _activeExternalSubId.asStateFlow()
+
+    private val _subtitleOffsetMs = MutableStateFlow(0L)
+    val subtitleOffsetMs: StateFlow<Long> = _subtitleOffsetMs.asStateFlow()
+
+    /** Technical details of the active video (resolution, FPS, duration) to help pick matching subtitles. */
+    fun currentVideoInfo(): VideoInfo? {
+        val vf = player.videoFormat
+        val dur = player.duration.coerceAtLeast(0L)
+        val rawFile = current?.url?.substringBefore('?')?.substringAfterLast('/')
+            ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() ?: it }
+            ?.takeIf { it.contains('.') && it.any(Char::isLetter) }
+        if (vf == null && dur <= 0L && rawFile == null) return null
+        return VideoInfo(
+            width = vf?.width?.coerceAtLeast(0) ?: 0,
+            height = vf?.height?.coerceAtLeast(0) ?: 0,
+            fps = vf?.frameRate?.takeIf { it > 0f } ?: 0f,
+            durationMs = dur,
+            filename = rawFile,
+        )
+    }
+
+    /** True when a downloaded .srt subtitle is active and can be shifted live. */
+    fun canSyncSubtitles(): Boolean = _activeExternalSubId.value != null
+
+    /** Shift the active downloaded .srt subtitle earlier (negative) or later (positive) — live, zero reload. */
+    fun shiftSubtitleSync(deltaMs: Long) {
+        if (_activeExternalSubId.value == null) return
+        _subtitleOffsetMs.value = (_subtitleOffsetMs.value + deltaMs).coerceIn(-300_000L, 300_000L)
+    }
+
+    /** Set an exact sync offset (e.g., snapping a dialogue line to the current video timestamp). */
+    fun setSubtitleSync(offsetMs: Long) {
+        if (_activeExternalSubId.value == null) return
+        _subtitleOffsetMs.value = offsetMs.coerceIn(-300_000L, 300_000L)
+    }
+
+    fun resetSubtitleSync() {
+        _subtitleOffsetMs.value = 0L
+    }
+
+    /** Load cached downloaded subtitles for a VOD stream without touching ExoPlayer's MediaSource. */
+    fun setExternalSubtitles(tracks: List<ExternalSubtitleTrack>) {
+        _externalSubtitles.value = tracks
+        _subtitleOffsetMs.value = 0L
+        if (subtitlesOn && tracks.isNotEmpty()) {
+            val pick = tracks.firstOrNull { it.language == subtitleLanguage } ?: tracks.first()
+            _activeExternalSubId.value = pick.id
+            disableEmbeddedText()
+        } else {
+            _activeExternalSubId.value = null
+        }
+    }
+
+    /** Attach and immediately display a newly downloaded .srt track — zero ExoPlayer reload. */
+    fun addAndSelectExternalSubtitle(track: ExternalSubtitleTrack) {
+        val list = listOf(track) + _externalSubtitles.value.filterNot { it.id == track.id }
+        _externalSubtitles.value = list
+        _activeExternalSubId.value = track.id
+        _subtitleOffsetMs.value = 0L
+        subtitlesOn = true
+        subtitleLanguage = track.language
+        disableEmbeddedText()
+    }
+
+    /** Switch to an already-downloaded .srt track — instant, zero ExoPlayer reload. */
+    fun selectExternalSubtitle(id: String) {
+        val track = _externalSubtitles.value.firstOrNull { it.id == id } ?: return
+        _activeExternalSubId.value = track.id
+        _subtitleOffsetMs.value = 0L
+        subtitlesOn = true
+        subtitleLanguage = track.language
+        disableEmbeddedText()
+    }
+
+    /** Delete a downloaded .srt track from disk and memory without interrupting playback. */
+    fun removeExternalSubtitle(id: String) {
+        SubtitleSearch.deleteCached(appContext, id)
+        _externalSubtitles.value = _externalSubtitles.value.filterNot { it.id == id }
+        if (_activeExternalSubId.value == id) {
+            _activeExternalSubId.value = null
+            _subtitleOffsetMs.value = 0L
+        }
+    }
+
+    private fun disableEmbeddedText() {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+    }
     /** Remembered across streams: subtitles on/off and the language last picked. */
     private var subtitlesOn: Boolean
         get() = prefs.getBoolean("subs_on", false)
@@ -143,7 +260,10 @@ class PlayerManager(context: Context) {
 
     /** [startMs] > 0 resumes a movie part-way through; live channels always start at the live edge. */
     fun play(stream: Stream, startMs: Long = 0, retry: Boolean = false) {
-        if (!retry) relinked = false
+        if (!retry) {
+            relinked = false
+            _subtitleOffsetMs.value = 0L
+        }
         current = stream
         triedFallback = false
         retries = 0
@@ -165,19 +285,7 @@ class PlayerManager(context: Context) {
         language?.let { subtitleLanguage = it }
     }
 
-    /** Attach a downloaded subtitle file to the currently playing stream without losing position. */
-    fun attachSubtitle(file: SubtitleFile) {
-        val stream = current ?: return
-        val pos = player.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = player.playWhenReady
-        val updated = stream.copy(subtitles = stream.subtitles.filterNot { it.url == file.url } + file)
-        current = updated
-        subtitlesOn = true
-        file.language?.let { subtitleLanguage = it }
-        start(updated.url, updated, startMs = pos, autoPlay = wasPlaying)
-    }
-
-    private fun start(url: String, stream: Stream, startMs: Long = 0, autoPlay: Boolean = true) {
+    private fun start(url: String, stream: Stream, startMs: Long = 0) {
         _error.value = null
         _state.value = PlayState.Loading
         dataSource.setDefaultRequestProperties(stream.headers)
@@ -191,21 +299,24 @@ class PlayerManager(context: Context) {
         appliedPreference = false
         _textTracks.value = emptyList()
         _audioTracks.value = emptyList()
+        val extActive = _activeExternalSubId.value != null
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesOn)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesOn || extActive)
             .setPreferredTextLanguage(subtitleLanguage)
-            .setSelectUndeterminedTextLanguage(subtitlesOn)
+            .setSelectUndeterminedTextLanguage(subtitlesOn && !extActive)
             .setPreferredAudioLanguage(audioLanguage)
             .build()
         if (startMs > 0) player.setMediaItem(item, startMs) else player.setMediaItem(item)
         player.prepare()
-        player.playWhenReady = autoPlay
+        player.playWhenReady = true
     }
 
-    /** Turn subtitles off ([option] null) or show a specific track; remembered for later streams. */
+    /** Turn subtitles off ([option] null) or show a specific embedded track; remembered for later streams. */
     fun selectSubtitles(option: TrackOption?) {
+        _activeExternalSubId.value = null
+        _subtitleOffsetMs.value = 0L
         val b = player.trackSelectionParameters.buildUpon()
         if (option == null) {
             subtitlesOn = false
@@ -242,10 +353,12 @@ class PlayerManager(context: Context) {
     private fun refreshTracks(tracks: Tracks) {
         _textTracks.value = options(tracks, C.TRACK_TYPE_TEXT)
         _audioTracks.value = options(tracks, C.TRACK_TYPE_AUDIO)
-        // Subtitles were on but nothing matched the remembered language: take the first track there is.
+        // Subtitles were on (and no external SRT is active) but nothing matched the remembered language: take the first track there is.
         if (!appliedPreference && _textTracks.value.isNotEmpty()) {
             appliedPreference = true
-            if (subtitlesOn && _textTracks.value.none { it.selected }) selectSubtitles(_textTracks.value.first())
+            if (subtitlesOn && _activeExternalSubId.value == null && _textTracks.value.none { it.selected }) {
+                selectSubtitles(_textTracks.value.first())
+            }
         }
     }
 
@@ -291,6 +404,9 @@ class PlayerManager(context: Context) {
     fun stop() {
         current = null
         onLinkRejected = null
+        _externalSubtitles.value = emptyList()
+        _activeExternalSubId.value = null
+        _subtitleOffsetMs.value = 0L
         player.stop()
         player.clearMediaItems()
         _state.value = PlayState.Idle

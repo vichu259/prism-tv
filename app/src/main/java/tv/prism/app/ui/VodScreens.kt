@@ -303,9 +303,17 @@ fun Poster(item: VodItem, modifier: Modifier) {
 private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<String>) {
     val playFocus = remember { FocusRequester() }
     var subPanelOpen by remember(item.id) { mutableStateOf(false) }
-    var downloadedSub by remember(item.id) { mutableStateOf(vm.downloadedSubtitleLabel(item)) }
+    var seasonSubPickerOpen by remember(item.id) { mutableStateOf(false) }
+    var downloadedSubCount by remember(item.id) { mutableIntStateOf(vm.downloadedSubtitleCount(item)) }
     val subState by vm.subtitleDownload.collectAsState()
-    BackHandler { if (subPanelOpen) subPanelOpen = false else vm.closeVod() }
+    val seasonSubState by vm.seasonSubtitles.collectAsState()
+    BackHandler {
+        when {
+            subPanelOpen -> subPanelOpen = false
+            seasonSubPickerOpen -> seasonSubPickerOpen = false
+            else -> vm.closeVod()
+        }
+    }
     // Land on Play (movie) or the first season (show) once we know which it is.
     // Only on first arrival: picking another season later must leave focus on the season chips.
     var placed by remember(item.id) { mutableStateOf(false) }
@@ -315,8 +323,8 @@ private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<
             placed = runCatching { playFocus.requestFocus() }.isSuccess
         }
     }
-    LaunchedEffect(subPanelOpen) {
-        if (!subPanelOpen && placed) {
+    LaunchedEffect(subPanelOpen, seasonSubPickerOpen) {
+        if (!subPanelOpen && !seasonSubPickerOpen && placed) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching { playFocus.requestFocus() }
         }
@@ -353,13 +361,21 @@ private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<
                         item = item,
                         playFocus = playFocus,
                         isFavorite = HistoryEntry.vodKey(item.id) in favIds,
-                        downloadedSub = downloadedSub,
+                        downloadedSubCount = downloadedSubCount,
                         onDownloadSubtitles = {
                             subPanelOpen = true
                             vm.searchSubtitles(item)
                         },
                     )
-                    else -> SeasonsAndEpisodes(vm, item, v, playFocus, HistoryEntry.vodKey(item.id) in favIds)
+                    else -> SeasonsAndEpisodes(
+                        vm = vm,
+                        item = item,
+                        v = v,
+                        firstFocus = playFocus,
+                        isFavorite = HistoryEntry.vodKey(item.id) in favIds,
+                        seasonSubState = seasonSubState,
+                        onDownloadSeasonSubtitles = { seasonSubPickerOpen = true },
+                    )
                 }
             }
         }
@@ -369,12 +385,26 @@ private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<
                 state = subState,
                 onSelect = { sub ->
                     vm.downloadSubtitle(sub, item, applyNow = false) {
-                        downloadedSub = vm.downloadedSubtitleLabel(item)
+                        downloadedSubCount = vm.downloadedSubtitleCount(item)
                         subPanelOpen = false
                     }
                 },
                 onRetry = { vm.searchSubtitles(item) },
                 onClose = { subPanelOpen = false },
+            )
+        }
+
+        val activeSeason = v.season
+        if (seasonSubPickerOpen && activeSeason != null && v.episodes.isNotEmpty()) {
+            val seasonLabel = if (activeSeason.number > 0) "Season ${activeSeason.number}" else activeSeason.name
+            SeasonSubtitleLanguagePanel(
+                seasonLabel = seasonLabel,
+                episodeCount = v.episodes.size,
+                onSelect = { code, name ->
+                    seasonSubPickerOpen = false
+                    vm.downloadSeasonSubtitles(item, activeSeason, v.episodes, code, name)
+                },
+                onClose = { seasonSubPickerOpen = false },
             )
         }
     }
@@ -386,7 +416,7 @@ private fun MovieActions(
     item: VodItem,
     playFocus: FocusRequester,
     isFavorite: Boolean,
-    downloadedSub: String?,
+    downloadedSubCount: Int,
     onDownloadSubtitles: () -> Unit,
 ) {
     val resume = vm.resumeMs(item)
@@ -396,7 +426,7 @@ private fun MovieActions(
         }
         if (resume > 0) OutlinedButton(onClick = { vm.playVod(item, fromStart = true) }) { Text("Start over") }
         OutlinedButton(onClick = onDownloadSubtitles) {
-            Text(if (downloadedSub != null) "CC  Subtitles ✓" else "CC  Download subtitles")
+            Text(if (downloadedSubCount > 0) "CC  Subtitles ($downloadedSubCount)" else "CC  Download subtitles")
         }
         FavoriteButton(vm, item, isFavorite)
     }
@@ -408,12 +438,21 @@ private fun FavoriteButton(vm: AppViewModel, item: VodItem, fav: Boolean) {
 }
 
 @Composable
-private fun SeasonsAndEpisodes(vm: AppViewModel, item: VodItem, v: VodState, firstFocus: FocusRequester, isFavorite: Boolean) {
+private fun SeasonsAndEpisodes(
+    vm: AppViewModel,
+    item: VodItem,
+    v: VodState,
+    firstFocus: FocusRequester,
+    isFavorite: Boolean,
+    seasonSubState: SeasonSubtitleState,
+    onDownloadSeasonSubtitles: () -> Unit,
+) {
     val last = vm.lastEpisodeOf(item)
     val unnamedSingle = v.seasons.size == 1 && v.seasons.first().name == "Episodes"
     val season = v.season
     val lastIndex = if (season != null && last?.first == season.id) v.episodes.indexOfFirst { it.id == last.second } else -1
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val activeSeasonSub = seasonSubState.takeIf { season != null && it.seasonId == season.id }
 
     // Show where the viewer left off: scroll the episode list to the last-watched episode.
     LaunchedEffect(season?.id, v.episodes.size) { if (lastIndex > 2) list.scrollToItem(lastIndex - 2) }
@@ -429,7 +468,28 @@ private fun SeasonsAndEpisodes(vm: AppViewModel, item: VodItem, v: VodState, fir
                 )
             }
         }
+        if (season != null && v.episodes.isNotEmpty()) {
+            OutlinedButton(
+                onClick = onDownloadSeasonSubtitles,
+                enabled = activeSeasonSub?.running != true,
+            ) {
+                Text(
+                    when {
+                        activeSeasonSub?.running == true -> "CC  ${activeSeasonSub.done}/${activeSeasonSub.total}…"
+                        else -> "CC  Season subtitles"
+                    },
+                )
+            }
+        }
         FavoriteButton(vm, item, isFavorite)
+    }
+    if (activeSeasonSub?.message != null) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            activeSeasonSub.message,
+            color = if (activeSeasonSub.running) Palette.Accent else Palette.Muted,
+            fontSize = 13.sp,
+        )
     }
     Spacer(Modifier.height(12.dp))
     // The Continue button takes initial focus when present; otherwise the first season chip / episode does.
@@ -493,13 +553,15 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
     var paused by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
     var subDownloadOpen by remember { mutableStateOf(false) }
+    var syncOpen by remember { mutableStateOf(false) }
     val subtitleTracks by vm.player.textTracks.collectAsState()
+    val activeExternalSubId by vm.player.activeExternalSubId.collectAsState()
     val subtitleAppearance by vm.player.subtitleAppearance.collectAsState()
     val subState by vm.subtitleDownload.collectAsState()
 
     BackHandler { vm.closeVodPlayer() }
-    LaunchedEffect(panelOpen, subDownloadOpen) {
-        if (!panelOpen && !subDownloadOpen) runCatching { focus.requestFocus() }
+    LaunchedEffect(panelOpen, subDownloadOpen, syncOpen) {
+        if (!panelOpen && !subDownloadOpen && !syncOpen) runCatching { focus.requestFocus() }
     }
     LaunchedEffect(poke) {
         barVisible = true
@@ -526,8 +588,8 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
             .focusRequester(focus)
             .focusable()
             .onKeyEvent { e ->
-                // While the subtitle panel is open its list handles the D-pad.
-                if (panelOpen || subDownloadOpen || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                // While the subtitle panel or sync bar is open its controls handle the D-pad.
+                if (panelOpen || subDownloadOpen || syncOpen || e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val ne = e.nativeKeyEvent
                 // Holding a skip key speeds up: 10 s steps become 60 s after a moment.
                 val boost = if (ne.repeatCount > 5) 6 else 1
@@ -549,6 +611,7 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
             },
     ) {
         VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance)
+        SrtSubtitleOverlay(vm.player, subtitleAppearance)
 
         val err = resolveError ?: playerError
         if (err != null) {
@@ -558,7 +621,7 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
         }
 
         AnimatedVisibility(
-            visible = barVisible || paused || err != null,
+            visible = !syncOpen && (barVisible || paused || err != null),
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
@@ -576,7 +639,7 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
                         color = Palette.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
-                    CcBadge(subtitleTracks)
+                    CcBadge(subtitleTracks, externalActive = activeExternalSubId != null)
                     if (paused) Text("  Paused", color = Palette.Accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(14.dp))
@@ -604,8 +667,16 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
                     subDownloadOpen = true
                     vm.searchSubtitles(item, state.vod.playingSeason, state.vod.playingEpisode)
                 },
+                onOpenSync = {
+                    panelOpen = false
+                    syncOpen = true
+                },
                 onClose = { panelOpen = false },
             )
+        }
+
+        if (syncOpen) {
+            SubtitleSyncOverlay(player = vm.player, onClose = { syncOpen = false })
         }
 
         if (subDownloadOpen) {

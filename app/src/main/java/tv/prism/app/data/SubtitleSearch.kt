@@ -9,6 +9,21 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.Locale
 
+/** One cue parsed from an .srt file. */
+data class SrtCue(val startMs: Long, val endMs: Long, val text: String)
+
+/** Surrounding cues around the current playback timestamp, for the live sync radar. */
+data class NearbyCues(val prev: SrtCue?, val current: SrtCue?, val next: SrtCue?)
+
+/** A downloaded local .srt track ready to render without reloading ExoPlayer. */
+data class ExternalSubtitleTrack(
+    val id: String,
+    val label: String,
+    val language: String,
+    val cues: List<SrtCue>,
+    val fps: Float = 0f,
+)
+
 /** One downloadable subtitle result found online for a movie or episode. */
 data class RemoteSubtitle(
     val id: String,
@@ -16,6 +31,8 @@ data class RemoteSubtitle(
     val language: String,
     val langCode: String,
     val release: String,
+    val fps: Float = 0f,
+    val format: String = "",
 )
 
 /**
@@ -25,7 +42,18 @@ data class RemoteSubtitle(
 object SubtitleSearch {
     private const val CINEMETA = "https://v3-cinemeta.strem.io/catalog"
     private const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/subtitles"
-    private val HEADERS = mapOf("User-Agent" to "PrismTV/0.3.0")
+    private val HEADERS = mapOf("User-Agent" to "PrismTV/0.3.1")
+
+    val SEASON_LANGUAGES = listOf(
+        "en" to "English",
+        "te" to "Telugu",
+        "hi" to "Hindi",
+        "ta" to "Tamil",
+        "ml" to "Malayalam",
+        "kn" to "Kannada",
+        "es" to "Spanish",
+        "fr" to "French",
+    )
 
     /**
      * Strip provider clutter from IPTV VOD titles:
@@ -49,21 +77,23 @@ object SubtitleSearch {
         return (s.ifBlank { raw.trim() }) to year
     }
 
-    suspend fun search(
-        title: String,
-        year: String = "",
-        season: Int? = null,
-        episode: Int? = null,
-    ): List<RemoteSubtitle> {
+    suspend fun lookupImdbId(title: String, year: String = "", isSeries: Boolean = false): String? {
         val (clean, parsedYear) = cleanTitle(title, year)
-        val isSeries = season != null && episode != null && season > 0 && episode > 0
         val type = if (isSeries) "series" else "movie"
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(clean, "UTF-8").replace("+", "%20") }
         val metaJson = JSONObject(Http.get(Http.client, "$CINEMETA/$type/top/search=$encoded.json", HEADERS))
-        val metas = metaJson.optJSONArray("metas") ?: return emptyList()
-        if (metas.length() == 0) return emptyList()
+        val metas = metaJson.optJSONArray("metas") ?: return null
+        if (metas.length() == 0) return null
+        return pickBestImdbId(metas, clean, parsedYear)
+    }
 
-        val imdbId = pickBestImdbId(metas, clean, parsedYear) ?: return emptyList()
+    suspend fun searchByImdbId(
+        imdbId: String,
+        season: Int? = null,
+        episode: Int? = null,
+        videoFps: Float = 0f,
+    ): List<RemoteSubtitle> {
+        val isSeries = season != null && episode != null && season > 0 && episode > 0
         val subPath = if (isSeries) "series/$imdbId:$season:$episode.json" else "movie/$imdbId.json"
         val subJson = JSONObject(Http.get(Http.client, "$OPENSUBTITLES/$subPath", HEADERS))
         val arr = subJson.optJSONArray("subtitles") ?: return emptyList()
@@ -78,7 +108,10 @@ object SubtitleSearch {
             val (code, display) = mapLanguage(rawLang)
             val release = o.optString("movieReleaseName").ifBlank { o.optString("subtitleFileName") }
                 .removeSuffix(".srt").ifBlank { display }
-            val dedupKey = "$code|${release.lowercase()}"
+            val fpsMilli = o.optInt("fpsMilli", 0)
+            val fps = if (fpsMilli > 0) fpsMilli / 1000f else 0f
+            val format = o.optString("releaseFormat").trim()
+            val dedupKey = "$code|${release.lowercase()}|$fpsMilli"
             if (!seen.add(dedupKey)) continue
             all += RemoteSubtitle(
                 id = o.optString("id").ifBlank { "$i" },
@@ -86,10 +119,12 @@ object SubtitleSearch {
                 language = display,
                 langCode = code,
                 release = release,
+                fps = fps,
+                format = format,
             )
         }
 
-        // Prioritize English first, then common Indian languages, then others; prefer HD/WEB releases over CAM/TS.
+        // Prioritize English first, then common Indian languages; within each language, prefer FPS match + HD/WEB releases.
         val grouped = all.groupBy { it.langCode }
         val langOrder = grouped.keys.sortedWith(
             compareBy<String>({ langPriority(it) }, { grouped[it]?.firstOrNull()?.language ?: it }),
@@ -97,43 +132,221 @@ object SubtitleSearch {
         val out = mutableListOf<RemoteSubtitle>()
         for (lang in langOrder) {
             val items = grouped[lang].orEmpty()
-                .sortedBy { releasePenalty(it.release) }
-                .take(if (lang == "en") 12 else 6)
+                .sortedWith(compareBy<RemoteSubtitle>({ fpsPenalty(it.fps, videoFps) }, { releasePenalty(it.release) }))
+                .take(if (lang == "en") 16 else 6)
             out += items
-            if (out.size >= 40) break
+            if (out.size >= 45) break
         }
         return out
     }
 
-    suspend fun download(context: Context, sub: RemoteSubtitle, key: String): SubtitleFile = withContext(Dispatchers.IO) {
-        val body = Http.get(Http.client, sub.url, HEADERS)
-        val dir = File(context.cacheDir, "subtitles").apply { mkdirs() }
-        val safeKey = key.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val file = File(dir, "$safeKey.srt")
-        file.writeText(body, Charsets.UTF_8)
-        val label = "${sub.language} (Downloaded)"
-        File(dir, "$safeKey.meta").writeText("${sub.langCode}\n$label", Charsets.UTF_8)
-        pruneCache(dir, maxFiles = 15)
-        SubtitleFile(url = Uri.fromFile(file).toString(), language = sub.langCode, label = label)
+    suspend fun search(
+        title: String,
+        year: String = "",
+        season: Int? = null,
+        episode: Int? = null,
+        videoFps: Float = 0f,
+    ): List<RemoteSubtitle> {
+        val isSeries = season != null && episode != null && season > 0 && episode > 0
+        val imdbId = lookupImdbId(title, year, isSeries) ?: return emptyList()
+        return searchByImdbId(imdbId, season, episode, videoFps)
     }
 
+    fun fpsMatches(subFps: Float, videoFps: Float): Boolean =
+        subFps > 0f && videoFps > 0f && kotlin.math.abs(subFps - videoFps) <= 0.15f
+
+    private fun fpsPenalty(subFps: Float, videoFps: Float): Int = when {
+        videoFps <= 0f -> 0
+        fpsMatches(subFps, videoFps) -> 0
+        subFps <= 0f -> 1
+        else -> 2
+    }
+
+    suspend fun download(context: Context, sub: RemoteSubtitle, key: String): ExternalSubtitleTrack = withContext(Dispatchers.IO) {
+        val body = Http.get(Http.client, sub.url, HEADERS)
+        val dir = File(context.cacheDir, "subtitles").apply { mkdirs() }
+        val safeKey = sanitize(key)
+        val safeId = sanitize(sub.id).ifBlank { "sub" }
+        val baseName = "${safeKey}__${safeId}"
+        val file = File(dir, "$baseName.srt")
+        file.writeText(body, Charsets.UTF_8)
+        val shortRel = sub.release.take(26).trimEnd('.', '-', '_', ' ')
+        val label = if (shortRel.isNotBlank() && !shortRel.equals(sub.language, ignoreCase = true)) {
+            "${sub.language} · $shortRel"
+        } else {
+            "${sub.language} (Downloaded)"
+        }
+        File(dir, "$baseName.meta").writeText("${sub.langCode}\n$label\n${sub.id}\n${sub.fps}", Charsets.UTF_8)
+        pruneCache(dir, maxFiles = 50)
+        ExternalSubtitleTrack(id = baseName, label = label, language = sub.langCode, cues = parseSrt(body), fps = sub.fps)
+    }
+
+    /** Load all cached downloaded .srt tracks for a movie/episode key, newest first. */
+    suspend fun loadCachedTracks(context: Context, key: String): List<ExternalSubtitleTrack> = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "subtitles")
+        if (!dir.exists()) return@withContext emptyList()
+        val safeKey = sanitize(key)
+        val files = dir.listFiles { f ->
+            f.extension == "srt" && !f.name.startsWith("_sync_") && f.length() > 0L &&
+                (f.nameWithoutExtension == safeKey || f.nameWithoutExtension.startsWith("${safeKey}__"))
+        }?.sortedByDescending { it.lastModified() } ?: return@withContext emptyList()
+        files.mapNotNull { file ->
+            runCatching {
+                val meta = runCatching { File(dir, "${file.nameWithoutExtension}.meta").readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
+                val lang = meta.getOrNull(0)?.ifBlank { "en" } ?: "en"
+                val label = meta.getOrNull(1)?.ifBlank { "Downloaded" } ?: "Downloaded"
+                val fps = meta.getOrNull(3)?.toFloatOrNull() ?: 0f
+                val cues = parseSrt(file.readText(Charsets.UTF_8))
+                if (cues.isEmpty()) null else ExternalSubtitleTrack(file.nameWithoutExtension, label, lang, cues, fps)
+            }.getOrNull()
+        }
+    }
+
+    /** All cached downloaded subtitles for a given movie/episode key, newest first. */
+    fun cachedAll(context: Context, key: String): List<SubtitleFile> {
+        val dir = File(context.cacheDir, "subtitles")
+        if (!dir.exists()) return emptyList()
+        val safeKey = sanitize(key)
+        val files = dir.listFiles { f ->
+            f.extension == "srt" && f.length() > 0L && (f.nameWithoutExtension == safeKey || f.nameWithoutExtension.startsWith("${safeKey}__"))
+        }?.sortedByDescending { it.lastModified() } ?: return emptyList()
+        return files.map { file ->
+            val meta = runCatching { File(dir, "${file.nameWithoutExtension}.meta").readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
+            val lang = meta.getOrNull(0)?.ifBlank { "en" } ?: "en"
+            val label = meta.getOrNull(1)?.ifBlank { "Downloaded" } ?: "Downloaded"
+            SubtitleFile(url = Uri.fromFile(file).toString(), language = lang, label = label)
+        }
+    }
+
+    /** IDs of remote subtitles already downloaded for a given movie/episode key. */
+    fun cachedIds(context: Context, key: String): Set<String> {
+        val dir = File(context.cacheDir, "subtitles")
+        if (!dir.exists()) return emptySet()
+        val safeKey = sanitize(key)
+        val metas = dir.listFiles { f ->
+            f.extension == "meta" && (f.nameWithoutExtension == safeKey || f.nameWithoutExtension.startsWith("${safeKey}__"))
+        } ?: return emptySet()
+        return metas.mapNotNull { m ->
+            runCatching { m.readLines(Charsets.UTF_8).getOrNull(2)?.takeIf { it.isNotBlank() } }.getOrNull()
+        }.toSet()
+    }
+
+    fun cached(context: Context, key: String): SubtitleFile? = cachedAll(context, key).firstOrNull()
+
+    fun deleteCached(context: Context, trackId: String) {
+        val dir = File(context.cacheDir, "subtitles")
+        File(dir, "$trackId.srt").delete()
+        File(dir, "$trackId.meta").delete()
+    }
+
+    private val SRT_TIME = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})""")
+    private val HTML_TAG = Regex("""<[^>]+>""")
+    private val ASS_TAG = Regex("""\{\\[^}]+\}""")
+
+    /** Parse an .srt subtitle file into sorted [SrtCue] entries. */
+    fun parseSrt(raw: String): List<SrtCue> {
+        val text = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        val blocks = text.split(Regex("""\n\s*\n"""))
+        val cues = ArrayList<SrtCue>(blocks.size)
+        for (block in blocks) {
+            val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isEmpty()) continue
+            val timeIdx = lines.indexOfFirst { "-->" in it }
+            if (timeIdx < 0) continue
+            val m = SRT_TIME.find(lines[timeIdx]) ?: continue
+            val start = toMs(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4])
+            val end = toMs(m.groupValues[5], m.groupValues[6], m.groupValues[7], m.groupValues[8])
+            val body = lines.drop(timeIdx + 1)
+                .joinToString("\n")
+                .replace(HTML_TAG, "")
+                .replace(ASS_TAG, "")
+                .trim()
+            if (body.isNotEmpty() && end > start) {
+                cues += SrtCue(start, end, body)
+            }
+        }
+        cues.sortBy { it.startMs }
+        return cues
+    }
+
+    /**
+     * Auto FPS conversion ratio between film (23.976/24 fps) and PAL (25 fps).
+     * When a 25fps subtitle plays on a 23.976fps video, timestamps scale by 25/23.976 (~1.0427)
+     * so they stay locked in sync across the whole movie.
+     */
+    fun fpsScale(subFps: Float, videoFps: Float): Double {
+        if (subFps !in 23.5f..25.5f || videoFps !in 23.5f..25.5f) return 1.0
+        if (kotlin.math.abs(subFps - videoFps) <= 0.15f) return 1.0
+        return subFps.toDouble() / videoFps.toDouble()
+    }
+
+    /** Active subtitle text at [positionMs], shifted by [offsetMs] and scaled by [fpsScale]. */
+    fun activeText(cues: List<SrtCue>, positionMs: Long, offsetMs: Long, fpsScale: Double = 1.0): String? {
+        if (cues.isEmpty()) return null
+        val t = ((positionMs - offsetMs) / fpsScale).toLong()
+        if (t < 0L) return null
+        // Binary search for the first cue whose startMs > t, then scan a short window backwards.
+        var lo = 0
+        var hi = cues.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cues[mid].startMs <= t) lo = mid + 1 else hi = mid
+        }
+        val active = mutableListOf<String>()
+        var i = lo - 1
+        var checked = 0
+        while (i >= 0 && checked < 12) {
+            val c = cues[i]
+            if (t <= c.endMs) active += c.text
+            if (t - c.startMs > 30_000L) break
+            i--
+            checked++
+        }
+        return if (active.isEmpty()) null else active.asReversed().joinToString("\n")
+    }
+
+    /** Find the previous, active, and next cue around [positionMs] shifted by [offsetMs] and scaled by [fpsScale]. */
+    fun nearbyCues(cues: List<SrtCue>, positionMs: Long, offsetMs: Long, fpsScale: Double = 1.0): NearbyCues {
+        if (cues.isEmpty()) return NearbyCues(null, null, null)
+        val t = ((positionMs - offsetMs) / fpsScale).toLong()
+        var lo = 0
+        var hi = cues.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cues[mid].startMs <= t) lo = mid + 1 else hi = mid
+        }
+        // lo is the first cue with startMs > t; lo - 1 is the last cue with startMs <= t.
+        val lastStartedIdx = lo - 1
+        val currentIdx = if (lastStartedIdx >= 0 && t <= cues[lastStartedIdx].endMs) lastStartedIdx else -1
+        val prevIdx = if (currentIdx >= 0) currentIdx - 1 else lastStartedIdx
+        val nextIdx = lo
+        return NearbyCues(
+            prev = cues.getOrNull(prevIdx),
+            current = cues.getOrNull(currentIdx),
+            next = cues.getOrNull(nextIdx),
+        )
+    }
+
+    private fun toMs(h: String, m: String, s: String, ms: String): Long =
+        h.toLong() * 3_600_000L + m.toLong() * 60_000L + s.toLong() * 1_000L + ms.toLong()
+
+    private fun fromMs(total: Long): String {
+        val h = total / 3_600_000L
+        val m = (total % 3_600_000L) / 60_000L
+        val s = (total % 60_000L) / 1_000L
+        val ms = total % 1_000L
+        return "%02d:%02d:%02d,%03d".format(Locale.US, h, m, s, ms)
+    }
+
+    private fun sanitize(raw: String) = raw.replace(Regex("[^A-Za-z0-9_-]"), "_")
+
     private fun pruneCache(dir: File, maxFiles: Int) {
-        val srts = dir.listFiles { f -> f.extension == "srt" }?.sortedByDescending { it.lastModified() } ?: return
+        val srts = dir.listFiles { f -> f.extension == "srt" && !f.name.startsWith("_sync_") }
+            ?.sortedByDescending { it.lastModified() } ?: return
         srts.drop(maxFiles).forEach { srt ->
             srt.delete()
             File(dir, "${srt.nameWithoutExtension}.meta").delete()
         }
-    }
-
-    fun cached(context: Context, key: String): SubtitleFile? {
-        val dir = File(context.cacheDir, "subtitles")
-        val safeKey = key.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val file = File(dir, "$safeKey.srt")
-        if (!file.exists() || file.length() == 0L) return null
-        val meta = runCatching { File(dir, "$safeKey.meta").readLines(Charsets.UTF_8) }.getOrDefault(emptyList())
-        val lang = meta.getOrNull(0)?.ifBlank { "en" } ?: "en"
-        val label = meta.getOrNull(1)?.ifBlank { "Downloaded" } ?: "Downloaded"
-        return SubtitleFile(url = Uri.fromFile(file).toString(), language = lang, label = label)
     }
 
     private fun pickBestImdbId(metas: org.json.JSONArray, query: String, year: Int?): String? {

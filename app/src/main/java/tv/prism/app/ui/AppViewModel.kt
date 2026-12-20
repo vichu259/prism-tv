@@ -36,10 +36,25 @@ enum class Section { Home, Live, Vod }
 /** State for the online subtitle search & download side panel. */
 data class SubtitleDownloadState(
     val queryTitle: String = "",
+    val rawTitle: String = "",
+    val videoInfoLine: String = "",
+    val videoFps: Float = 0f,
     val searching: Boolean = false,
     val downloadingId: String? = null,
     val results: List<RemoteSubtitle> = emptyList(),
+    val downloadedIds: Set<String> = emptySet(),
     val error: String? = null,
+)
+
+/** Progress state for batch-downloading subtitles for all episodes in a season. */
+data class SeasonSubtitleState(
+    val seasonId: String = "",
+    val running: Boolean = false,
+    val language: String = "",
+    val done: Int = 0,
+    val total: Int = 0,
+    val succeeded: Int = 0,
+    val message: String? = null,
 )
 
 /** Video Club browsing state. */
@@ -125,6 +140,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _subtitleDownload = MutableStateFlow(SubtitleDownloadState())
     val subtitleDownload: StateFlow<SubtitleDownloadState> = _subtitleDownload.asStateFlow()
     private var subtitleJob: Job? = null
+
+    private val _seasonSubtitles = MutableStateFlow(SeasonSubtitleState())
+    val seasonSubtitles: StateFlow<SeasonSubtitleState> = _seasonSubtitles.asStateFlow()
+    private var seasonSubJob: Job? = null
 
     private var provider: Provider? = null
     private var previewJob: Job? = null
@@ -555,6 +574,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeVod() {
         detailJob?.cancel()
+        seasonSubJob?.cancel()
+        _seasonSubtitles.value = SeasonSubtitleState()
         updateVod { it.copy(selected = null, seasons = emptyList(), season = null, episodes = emptyList()) }
     }
 
@@ -597,41 +618,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val eps = runCatching { provider?.vodEpisodes(item, season) }.getOrNull().orEmpty()
             updateVod { if (it.playing?.id == item.id && it.playingSeason?.id == season.id) it.copy(playingEpisodes = eps) else it }
         }
-        val cachedSub = SubtitleSearch.cached(getApplication(), resumeKey(item, episode))
+        val subKey = resumeKey(item, episode)
         playError.value = null
         _ui.update { it.copy(screen = Screen.VodPlayer) }
         viewModelScope.launch {
+            val cachedTracks = SubtitleSearch.loadCachedTracks(getApplication(), subKey)
+            player.setExternalSubtitles(cachedTracks)
             runCatching { resolve(p) }
-                .onSuccess { stream ->
-                    val withSub = if (cachedSub != null) {
-                        stream.copy(subtitles = stream.subtitles.filterNot { it.url == cachedSub.url } + cachedSub)
-                    } else stream
-                    player.play(withSub, start)
-                }
+                .onSuccess { stream -> player.play(stream, start) }
                 .onFailure { e -> playError.value = e.message ?: "Couldn't open ${item.name}" }
         }
     }
 
-    fun downloadedSubtitleLabel(item: VodItem, episode: VodEpisode? = null): String? =
-        SubtitleSearch.cached(getApplication(), resumeKey(item, episode))?.label
+    fun downloadedSubtitleCount(item: VodItem, episode: VodEpisode? = null): Int =
+        SubtitleSearch.cachedAll(getApplication(), resumeKey(item, episode)).size
 
     fun searchSubtitles(item: VodItem, season: VodSeason? = null, episode: VodEpisode? = null) {
         val (clean, _) = SubtitleSearch.cleanTitle(item.displayName, item.year)
         val label = clean + if (season != null && episode != null && season.number > 0) " S${season.number}E${episode.number}" else ""
+        val key = resumeKey(item, episode)
+        val alreadyIds = SubtitleSearch.cachedIds(getApplication(), key)
+        val info = player.currentVideoInfo()
+        val infoLine = buildString {
+            val parts = mutableListOf<String>()
+            info?.summary()?.takeIf { it.isNotBlank() }?.let { parts += it }
+            if (info == null && item.durationMin > 0) {
+                parts += if (item.durationMin >= 60) "${item.durationMin / 60}h ${item.durationMin % 60}m" else "${item.durationMin}m"
+            }
+            if (item.year.isNotBlank() && item.year !in item.name) parts += item.year
+            append(parts.joinToString("  ·  "))
+        }
+        val fps = info?.fps ?: 0f
         subtitleJob?.cancel()
-        _subtitleDownload.value = SubtitleDownloadState(queryTitle = label, searching = true)
+        _subtitleDownload.value = SubtitleDownloadState(
+            queryTitle = label,
+            rawTitle = item.name,
+            videoInfoLine = infoLine,
+            videoFps = fps,
+            searching = true,
+            downloadedIds = alreadyIds,
+        )
         subtitleJob = viewModelScope.launch {
-            runCatching { SubtitleSearch.search(item.displayName, item.year, season?.number, episode?.number) }
+            runCatching { SubtitleSearch.search(item.displayName, item.year, season?.number, episode?.number, videoFps = fps) }
                 .onSuccess { list ->
                     _subtitleDownload.value = SubtitleDownloadState(
                         queryTitle = label,
+                        rawTitle = item.name,
+                        videoInfoLine = infoLine,
+                        videoFps = fps,
                         results = list,
+                        downloadedIds = SubtitleSearch.cachedIds(getApplication(), key),
                         error = if (list.isEmpty()) "No subtitles found for \"$clean\"" else null,
                     )
                 }
                 .onFailure { e ->
                     _subtitleDownload.value = SubtitleDownloadState(
                         queryTitle = label,
+                        rawTitle = item.name,
+                        videoInfoLine = infoLine,
+                        videoFps = fps,
+                        downloadedIds = alreadyIds,
                         error = e.message ?: "Couldn't search subtitles",
                     )
                 }
@@ -649,14 +695,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _subtitleDownload.update { it.copy(downloadingId = sub.id, error = null) }
         viewModelScope.launch {
             runCatching { SubtitleSearch.download(getApplication(), sub, key) }
-                .onSuccess { file ->
-                    _subtitleDownload.update { it.copy(downloadingId = null) }
-                    if (applyNow) player.attachSubtitle(file) else player.preferSubtitles(file.language)
+                .onSuccess { track ->
+                    _subtitleDownload.update { it.copy(downloadingId = null, downloadedIds = SubtitleSearch.cachedIds(getApplication(), key)) }
+                    if (applyNow) player.addAndSelectExternalSubtitle(track) else player.preferSubtitles(track.language)
                     onDone()
                 }
                 .onFailure { e ->
                     _subtitleDownload.update { it.copy(downloadingId = null, error = e.message ?: "Download failed") }
                 }
+        }
+    }
+
+    /** Batch-download the best matching subtitle in [langCode] for every episode in [season]. */
+    fun downloadSeasonSubtitles(
+        item: VodItem,
+        season: VodSeason,
+        episodes: List<VodEpisode>,
+        langCode: String,
+        langName: String,
+    ) {
+        if (episodes.isEmpty()) return
+        seasonSubJob?.cancel()
+        val seasonNum = season.number.takeIf { it > 0 } ?: 1
+        _seasonSubtitles.value = SeasonSubtitleState(
+            seasonId = season.id,
+            running = true,
+            language = langName,
+            done = 0,
+            total = episodes.size,
+            succeeded = 0,
+            message = "Looking up ${item.displayName}…",
+        )
+        seasonSubJob = viewModelScope.launch {
+            val imdbId = runCatching { SubtitleSearch.lookupImdbId(item.displayName, item.year, isSeries = true) }.getOrNull()
+            if (imdbId == null) {
+                _seasonSubtitles.update { it.copy(running = false, message = "Couldn't match show on OpenSubtitles") }
+                return@launch
+            }
+            var ok = 0
+            for ((idx, ep) in episodes.withIndex()) {
+                val epNum = ep.number.takeIf { it > 0 } ?: (idx + 1)
+                _seasonSubtitles.update {
+                    it.copy(done = idx, succeeded = ok, message = "Downloading $langName · E$epNum (${idx + 1}/${episodes.size})…")
+                }
+                val key = resumeKey(item, ep)
+                val alreadyHasLang = SubtitleSearch.cachedAll(getApplication(), key).any { it.language == langCode }
+                if (alreadyHasLang) {
+                    ok++
+                    continue
+                }
+                val match = runCatching { SubtitleSearch.searchByImdbId(imdbId, seasonNum, epNum) }
+                    .getOrDefault(emptyList())
+                    .firstOrNull { it.langCode == langCode }
+                if (match != null) {
+                    val saved = runCatching { SubtitleSearch.download(getApplication(), match, key) }.isSuccess
+                    if (saved) ok++
+                }
+                delay(250)
+            }
+            if (ok > 0) player.preferSubtitles(langCode)
+            _seasonSubtitles.update {
+                it.copy(
+                    running = false,
+                    done = episodes.size,
+                    succeeded = ok,
+                    message = if (ok > 0) "Downloaded $langName subtitles for $ok/${episodes.size} episodes" else "No $langName subtitles found for this season",
+                )
+            }
         }
     }
 
