@@ -80,14 +80,20 @@ fun SetupScreen(vm: AppViewModel, state: UiState) {
         }
     }
 
+    fun startDuplicate(s: Source) {
+        startEdit(s)
+        editingId = null
+        name = ""
+    }
+
     BackHandler(enabled = editingId != null || state.active != null) {
         if (editingId != null) startNew() else state.active?.let(vm::switchSource)
     }
 
-    fun save() {
+    fun save(asNewCopy: Boolean = false) {
         error = null
         val label = name.ifBlank { url.substringAfter("://").substringBefore('/').substringBefore(':').ifBlank { kind.label } }
-        val id = editingId ?: java.util.UUID.randomUUID().toString()
+        val id = if (asNewCopy) java.util.UUID.randomUUID().toString() else (editingId ?: java.util.UUID.randomUUID().toString())
         val source = when (kind) {
             Kind.Stalker -> {
                 if (url.isBlank()) { error = "Enter the portal URL"; return }
@@ -128,9 +134,9 @@ fun SetupScreen(vm: AppViewModel, state: UiState) {
                         },
                         colors = FilterChipDefaults.colors(
                             selectedContainerColor = Palette.Accent,
-                            selectedContentColor = Color.White,
+                            selectedContentColor = Color.Black,
                             focusedSelectedContainerColor = Palette.Accent,
-                            focusedSelectedContentColor = Color.White,
+                            focusedSelectedContentColor = Color.Black,
                         ),
                     ) { Text(k.label) }
                 }
@@ -204,8 +210,9 @@ fun SetupScreen(vm: AppViewModel, state: UiState) {
             }
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = ::save) { Text(if (editingId != null) "Save changes" else "Save and load channels") }
+                Button(onClick = { save(asNewCopy = false) }) { Text(if (editingId != null) "Save changes" else "Save and load channels") }
                 if (editingId != null) {
+                    OutlinedButton(onClick = { save(asNewCopy = true) }) { Text("Save as copy") }
                     OutlinedButton(onClick = ::startNew) { Text("Cancel") }
                     val target = state.sources.firstOrNull { it.id == editingId }
                     if (target != null) {
@@ -229,21 +236,26 @@ fun SetupScreen(vm: AppViewModel, state: UiState) {
                 Text("OK to watch · Hold OK to edit (MAC, URL, name)", color = Palette.Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
                 state.sources.forEach { s ->
-                    ListItem(
-                        selected = s.id == editingId || (editingId == null && s.id == state.active?.id),
-                        onClick = { vm.switchSource(s) },
-                        onLongClick = { startEdit(s) },
-                        headlineContent = { Text(s.name) },
-                        supportingContent = {
-                            Text(
-                                when (s) {
-                                    is Source.Stalker -> "${s.model} · ${s.mac}" + if (s.serial.isNotBlank()) " · SN ${s.serial}" else ""
-                                    is Source.Xtream -> "Xtream · ${s.username}"
-                                    is Source.M3u -> "M3U playlist"
-                                },
-                            )
-                        },
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ListItem(
+                            selected = s.id == editingId || (editingId == null && s.id == state.active?.id),
+                            onClick = { vm.switchSource(s) },
+                            onLongClick = { startEdit(s) },
+                            headlineContent = { Text(s.name) },
+                            supportingContent = {
+                                Text(
+                                    when (s) {
+                                        is Source.Stalker -> "${s.model} · ${s.mac}" + if (s.serial.isNotBlank()) " · SN ${s.serial}" else ""
+                                        is Source.Xtream -> "Xtream · ${s.username}"
+                                        is Source.M3u -> "M3U playlist"
+                                    },
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = { startDuplicate(s) }) { Text("Copy") }
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
                 Spacer(Modifier.height(12.dp))
                 if (editingId != null) OutlinedButton(onClick = ::startNew) { Text("+ Add another source") }

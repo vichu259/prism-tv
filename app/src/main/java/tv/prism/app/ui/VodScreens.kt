@@ -3,9 +3,12 @@ package tv.prism.app.ui
 import android.view.KeyEvent as AndroidKey
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,10 +42,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -84,42 +91,44 @@ fun VodSection(vm: AppViewModel, state: UiState) {
         VodDetail(vm, it, v, favIds)
         return
     }
-    Row(Modifier.fillMaxSize().padding(start = 24.dp, top = 8.dp, bottom = 16.dp)) {
-        GroupedRail(
-            fixed = v.categories.filter { it.id == "*" }.map { it.id to it.title },
+    val fixed = v.categories.filter { it.id == "*" }.map { it.id to it.title }
+    val activeCategoryTitle = remember(v.categoryId, v.groups) {
+        resolveCategoryTitle(v.categoryId, fixed, v.groups, "All titles")
+    }
+
+    Row(Modifier.fillMaxSize().padding(top = 4.dp, bottom = 14.dp)) {
+        CategorySidebar(
+            title = "CATEGORIES",
+            fixed = fixed,
             groups = v.groups,
             expanded = v.expanded,
-            selectedId = v.categoryId.takeIf { v.query.isBlank() },
-            // The portal can't page several categories as one, so no "All English" here.
+            selectedId = v.categoryId,
             allEntry = false,
-            // Each category is a portal request: load on OK, not as focus scrolls past.
             selectOnFocus = false,
             onSelect = vm::selectVodCategory,
             onToggle = vm::toggleVodGroup,
-            modifier = Modifier.width(220.dp).fillMaxHeight(),
+            modifier = Modifier.width(236.dp).fillMaxHeight(),
         )
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f).fillMaxHeight().padding(end = 24.dp)) {
-            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(bottom = 10.dp)) {
-                TvTextField(
-                    label = "",
-                    value = v.query,
-                    onValueChange = vm::searchVod,
-                    placeholder = "Search movies and shows",
-                    keyboardType = KeyboardType.Text,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(10.dp))
-                ViewModeButton(listMode = state.vodListMode, onClick = vm::toggleVodListMode)
-            }
-            when {
-                v.error != null && v.items.isEmpty() -> CenterMessage(v.error, Modifier.fillMaxWidth())
-                v.items.isEmpty() && v.loading -> CenterMessage("Loading titles…", Modifier.fillMaxWidth())
-                v.items.isEmpty() && v.categories.isNotEmpty() && !v.hasMore -> CenterMessage(
-                    if (v.query.isNotBlank()) "Nothing matches \"${v.query}\"" else "Nothing in this category", Modifier.fillMaxWidth(),
-                )
-                state.vodListMode -> TitleList(vm, v, favIds)
-                else -> PosterGrid(vm, v, favIds)
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.Hairline))
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 22.dp, end = 36.dp)) {
+            ContentToolbar(
+                searchQuery = v.query,
+                searchPlaceholder = "⌕  Search in $activeCategoryTitle",
+                onSearchChange = vm::searchVod,
+                viewToggleLabel = if (state.vodListMode) "▦ Grid" else "☰ List",
+                onToggleView = vm::toggleVodListMode,
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    v.error != null && v.items.isEmpty() -> CenterMessage(v.error, Modifier.fillMaxSize())
+                    v.items.isEmpty() && v.loading -> CenterMessage("Loading titles…", Modifier.fillMaxSize())
+                    v.items.isEmpty() && v.categories.isNotEmpty() && !v.hasMore -> CenterMessage(
+                        if (v.query.isNotBlank()) "Nothing matches \"${v.query}\"" else "Nothing in this category", Modifier.fillMaxSize(),
+                    )
+                    state.vodListMode -> TitleList(vm, v, favIds)
+                    else -> PosterGrid(vm, v, favIds)
+                }
             }
         }
     }
@@ -130,12 +139,13 @@ private fun PosterGrid(vm: AppViewModel, v: VodState, favIds: Set<String>) {
     val grid = rememberLazyGridState()
     val returnFocus = remember { FocusRequester() }
     val returnIndex = v.items.indexOfFirst { it.id == v.lastOpenedId }
-    // Fetch the next page while the viewer is still a couple of rows away from the end.
+    var focusedItem by remember(v.categoryId, v.query, v.items.firstOrNull()?.id) {
+        mutableStateOf(v.items.getOrNull(returnIndex.coerceAtLeast(0)) ?: v.items.firstOrNull())
+    }
     LaunchedEffect(grid, v.items.size) {
         androidx.compose.runtime.snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (last >= v.items.size - 12) vm.loadMoreVod() }
     }
-    // Coming back from a detail page: scroll to the title that was opened and focus it again.
     LaunchedEffect(Unit) {
         if (returnIndex >= 0) {
             grid.scrollToItem(returnIndex)
@@ -143,32 +153,59 @@ private fun PosterGrid(vm: AppViewModel, v: VodState, favIds: Set<String>) {
             runCatching { returnFocus.requestFocus() }
         }
     }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
-        state = grid,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-        // Room around the edges so a focused poster's 1.08x scale and outline aren't clipped.
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 24.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        itemsIndexed(v.items, key = { i, it -> "${it.id}#$i" }) { i, item ->
-            PosterCard(
-                item,
-                favorite = HistoryEntry.vodKey(item.id) in favIds,
-                onLongClick = { vm.toggleVodFavorite(item) },
-                modifier = if (i == returnIndex) Modifier.focusRequester(returnFocus) else Modifier,
-            ) { vm.openVod(item) }
+    Column(Modifier.fillMaxSize()) {
+        // Sleek live title bar for the focused poster so posters themselves stay pure, clutter-free art.
+        focusedItem?.let { f ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Text(
+                    f.displayName,
+                    color = Palette.Text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val meta = metaLine(f, long = true)
+                if (meta.isNotEmpty()) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(meta, color = Palette.Muted, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(134.dp),
+            state = grid,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 28.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            itemsIndexed(v.items, key = { i, it -> "${it.id}#$i" }) { i, item ->
+                PosterCard(
+                    item,
+                    favorite = HistoryEntry.vodKey(item.id) in favIds,
+                    onFocus = { focusedItem = item },
+                    onLongClick = { vm.toggleVodFavorite(item) },
+                    modifier = if (i == returnIndex) Modifier.focusRequester(returnFocus) else Modifier,
+                ) { vm.openVod(item) }
+            }
         }
     }
 }
 
-/** Video Club as a list: small poster, title, year/rating/added and a short description. */
+/** Reimagined Split Cinema Showcase List: ultra-clean solid-white-focus title list on left + full-bleed backdrop showcase on right. */
 @Composable
 private fun TitleList(vm: AppViewModel, v: VodState, favIds: Set<String>) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val returnFocus = remember { FocusRequester() }
     val returnIndex = v.items.indexOfFirst { it.id == v.lastOpenedId }
+    var focusedItem by remember(v.categoryId, v.query, v.items.firstOrNull()?.id) {
+        mutableStateOf(v.items.getOrNull(returnIndex.coerceAtLeast(0)) ?: v.items.firstOrNull())
+    }
     LaunchedEffect(list, v.items.size) {
         androidx.compose.runtime.snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (last >= v.items.size - 6) vm.loadMoreVod() }
@@ -180,39 +217,185 @@ private fun TitleList(vm: AppViewModel, v: VodState, favIds: Set<String>) {
             runCatching { returnFocus.requestFocus() }
         }
     }
-    LazyColumn(
-        state = list,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 24.dp),
-        modifier = Modifier.fillMaxSize(),
+    Row(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = list,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(start = 2.dp, end = 10.dp, top = 4.dp, bottom = 28.dp),
+            modifier = Modifier
+                .weight(0.45f)
+                .fillMaxHeight(),
+        ) {
+            itemsIndexed(v.items, key = { i, it -> "${it.id}#$i" }) { i, item ->
+                val isFav = HistoryEntry.vodKey(item.id) in favIds
+                val isFocused = focusedItem?.id == item.id
+                Column(Modifier.fillMaxWidth()) {
+                    Surface(
+                        onClick = { vm.openVod(item) },
+                        onLongClick = { vm.toggleVodFavorite(item) },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+                        border = ClickableSurfaceDefaults.border(border = androidx.tv.material3.Border.None),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color.Transparent,
+                            focusedContainerColor = Palette.Text,
+                            contentColor = Palette.Text,
+                            focusedContentColor = Color.Black,
+                        ),
+                        modifier = (if (i == returnIndex) Modifier.focusRequester(returnFocus) else Modifier)
+                            .fillMaxWidth()
+                            .onFocusChanged { if (it.isFocused) focusedItem = item },
+                    ) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .width(34.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (isFocused) Color.Black.copy(alpha = 0.14f) else Palette.PanelHi),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!item.poster.isNullOrBlank()) {
+                                    SubcomposeAsyncImage(
+                                        model = item.poster,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Text(
+                                        item.displayName.take(1).uppercase(),
+                                        color = if (isFocused) Color.Black.copy(alpha = 0.5f) else Palette.Muted,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                item.displayName,
+                                fontSize = 15.5.sp,
+                                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (item.year.isNotBlank()) {
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    item.year,
+                                    color = if (isFocused) Color.Black.copy(alpha = 0.65f) else Palette.Muted,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            if (item.rating.isNotBlank()) {
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "★ ${item.rating}",
+                                    color = if (isFocused) Color.Black else Palette.Fav,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            if (isFav) {
+                                Spacer(Modifier.width(8.dp))
+                                Text("♥", color = if (isFocused) Color.Black else Palette.Fav, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(Color.White.copy(alpha = 0.06f)))
+                }
+            }
+        }
+        Spacer(Modifier.width(24.dp))
+        VodListPreviewPane(
+            item = focusedItem,
+            isFavorite = focusedItem != null && HistoryEntry.vodKey(focusedItem!!.id) in favIds,
+            modifier = Modifier.weight(0.56f).fillMaxHeight(),
+        )
+    }
+}
+
+@Composable
+private fun VodListPreviewPane(item: VodItem?, isFavorite: Boolean, modifier: Modifier = Modifier) {
+    if (item == null) {
+        Box(modifier)
+        return
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Palette.Panel)
+            .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp)),
     ) {
-        itemsIndexed(v.items, key = { i, it -> "${it.id}#$i" }) { i, item ->
-            Surface(
-                onClick = { vm.openVod(item) },
-                onLongClick = { vm.toggleVodFavorite(item) },
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
-                colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Palette.PanelHi),
-                modifier = (if (i == returnIndex) Modifier.focusRequester(returnFocus) else Modifier).fillMaxWidth(),
-            ) {
-                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Poster(item, Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)))
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.displayName, color = Palette.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            if (HistoryEntry.vodKey(item.id) in favIds) Text("  ♥", color = Palette.Text, fontSize = 14.sp)
-                            if (AddedDate.isNew(item.addedMs)) NewBadge(Modifier.padding(start = 10.dp))
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(metaLine(item, long = true), color = Palette.Muted, fontSize = 13.sp, maxLines = 1)
-                        if (item.description.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(item.description, color = Palette.Text.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
+        // Full-bleed atmospheric backdrop artwork fading into dark panel.
+        if (item.poster != null) {
+            SubcomposeAsyncImage(
+                model = item.poster,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize().then(Modifier),
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.55f),
+                        0.45f to Color.Black.copy(alpha = 0.82f),
+                        1.0f to Color.Black.copy(alpha = 0.96f),
+                    ),
+                ),
+            )
+        }
+        Column(Modifier.fillMaxSize().padding(26.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Box {
+                    Poster(item, Modifier.width(142.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))
+                    if (AddedDate.isNew(item.addedMs)) NewBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
+                }
+                Spacer(Modifier.width(20.dp))
+                Column(Modifier.weight(1f)) {
+                    item.network?.let {
+                        Text(it.uppercase(), color = Palette.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    Text(
+                        item.displayName,
+                        color = Palette.Text,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (item.year.isNotBlank()) MetaPill(item.year)
+                        if (item.rating.isNotBlank()) MetaPill("★ ${item.rating}", fg = Palette.Fav)
+                        if (item.isSeries) MetaPill("SERIES", bg = Palette.Accent.copy(alpha = 0.22f), fg = Palette.Accent)
+                    }
+                    AddedDate.label(item.addedMs).ifBlank { null }?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Added $it", color = Palette.Muted, fontSize = 12.sp)
+                    }
+                    if (isFavorite) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("♥  In your favorites", color = Palette.Fav, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
+            if (item.description.isNotBlank()) {
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    item.description,
+                    color = Palette.Text.copy(alpha = 0.85f),
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
+                    maxLines = 7,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text("OK  Open details    ·    Hold OK  Favorite", color = Palette.Muted, fontSize = 12.sp)
         }
     }
 }
@@ -228,8 +411,8 @@ private fun metaLine(item: VodItem, long: Boolean): String = listOfNotNull(
 @Composable
 private fun NewBadge(modifier: Modifier = Modifier) {
     Text(
-        "NEW", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
-        modifier = modifier.clip(RoundedCornerShape(4.dp)).background(Palette.Text).padding(horizontal = 6.dp, vertical = 1.dp),
+        "NEW", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp,
+        modifier = modifier.clip(RoundedCornerShape(3.dp)).background(Palette.Accent).padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
 
@@ -245,38 +428,42 @@ fun ViewModeButton(listMode: Boolean, onClick: () -> Unit) {
 private fun PosterCard(
     item: VodItem,
     favorite: Boolean = false,
+    onFocus: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Column {
-        Surface(
-            onClick = onClick,
-            onLongClick = onLongClick,
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-            border = ClickableSurfaceDefaults.border(
-                focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(2.dp, Palette.Text), shape = RoundedCornerShape(10.dp)),
-            ),
-            colors = ClickableSurfaceDefaults.colors(containerColor = Palette.Panel, focusedContainerColor = Palette.PanelHi),
-            modifier = modifier.fillMaxWidth().aspectRatio(2f / 3f),
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                Poster(item, Modifier.fillMaxSize())
-                if (AddedDate.isNew(item.addedMs)) NewBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
-                if (favorite) {
-                    Text(
-                        "♥", color = Palette.Text, fontSize = 14.sp,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                            .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
-                }
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(4.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f),
+        border = ClickableSurfaceDefaults.border(
+            border = androidx.tv.material3.Border.None,
+            focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(3.dp, Palette.Text), shape = RoundedCornerShape(4.dp)),
+        ),
+        colors = ClickableSurfaceDefaults.colors(containerColor = Palette.Panel, focusedContainerColor = Palette.PanelHi),
+        modifier = modifier.fillMaxWidth().aspectRatio(2f / 3f).onFocusChanged { if (it.isFocused) onFocus() },
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Poster(item, Modifier.fillMaxSize())
+            if (AddedDate.isNew(item.addedMs)) NewBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
+            if (favorite) {
+                Text(
+                    "♥", color = Palette.Fav, fontSize = 14.sp,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+            if (item.rating.isNotBlank()) {
+                MetaPill(
+                    "★ ${item.rating}",
+                    bg = Color.Black.copy(alpha = 0.72f),
+                    fg = Palette.Fav,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(item.displayName, color = Palette.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val meta = metaLine(item, long = false)
-        if (meta.isNotEmpty()) Text(meta, color = Palette.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

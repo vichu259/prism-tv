@@ -54,12 +54,22 @@ object Http {
         .build()
 
     suspend fun get(client: OkHttpClient, url: String, headers: Map<String, String> = emptyMap()): String =
+        getWithFinalUrl(client, url, headers).first
+
+    /** GET returning (body, final URL without query) so callers can follow cross-host portal redirects once. */
+    suspend fun getWithFinalUrl(
+        client: OkHttpClient,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+    ): Pair<String, String> =
         withContext(Dispatchers.IO) {
             val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
             client.newCall(req).execute().use { resp ->
                 if (resp.code == 429) throw RateLimited()
                 if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} from ${req.url.host}")
-                resp.body?.string() ?: throw IOException("Empty response from ${req.url.host}")
+                val body = resp.body?.string() ?: throw IOException("Empty response from ${req.url.host}")
+                val finalUrl = resp.request.url.newBuilder().query(null).build().toString()
+                body to finalUrl
             }
         }
 }

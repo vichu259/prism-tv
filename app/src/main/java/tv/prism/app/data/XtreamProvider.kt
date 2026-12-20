@@ -79,7 +79,7 @@ class XtreamProvider(private val source: Source.Xtream, private val http: OkHttp
 
     override suspend fun vodPage(categoryId: String, page: Int, query: String?): VodPage {
         // Xtream returns a whole category at once; page it locally so the grid stays light.
-        val key = if (query.isNullOrBlank()) categoryId else ALL
+        val key = categoryId
         val all = vodCache.getOrPut(key) {
             val extra = if (key == ALL) emptyArray() else arrayOf("category_id" to key)
             val arr = JSONArray(Http.get(http, api("get_vod_streams", *extra)))

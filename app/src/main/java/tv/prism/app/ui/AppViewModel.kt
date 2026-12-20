@@ -287,7 +287,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ?.let { ids -> s.lineup.channels.filter { it.categoryId in ids } }
                 ?: s.lineup.channels.filter { it.categoryId == s.categoryId }
         }
-        s.copy(channels = if (q.isEmpty()) base else s.lineup.channels.filter { it.name.contains(q, ignoreCase = true) })
+        s.copy(channels = if (q.isEmpty()) base else base.filter { it.name.contains(q, ignoreCase = true) })
     }
 
     /** Focus moves preview after a short pause, so scrolling fast doesn't hammer the server. */

@@ -1,8 +1,13 @@
 package tv.prism.app.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
@@ -53,22 +58,70 @@ import java.util.Date
 object Palette {
     val Bg = Color(0xFF000000)
     val BgTop = Color(0xFF000000)
-    val Panel = Color(0xFF111111)
-    val PanelHi = Color(0xFF1E1E1E)
-    val Text = Color(0xFFF5F5F5)
-    val Muted = Color(0xFF8A8A8A)
-    val Accent = Color(0xFF8B7CFF)
-    val AccentWarm = Color(0xFFB57CFF)
+    val Panel = Color(0xFF111113)
+    val PanelHi = Color(0xFF1F2024)
+    val Hairline = Color(0x18FFFFFF)
+    val Text = Color(0xFFFFFFFF)
+    val Muted = Color(0xFF9498A3)
+    // Original Prism identity: luminous electric cyan + spectral indigo on pure pitch black.
+    val Accent = Color(0xFF00E5FF)
+    val AccentWarm = Color(0xFF7C5CFF)
     val Fav = Color(0xFFFFC145)
-    val Error = Color(0xFFFF6B6B)
+    val Live = Color(0xFF22C55E)
+    val Error = Color(0xFFFF5A5F)
 }
 
-/** Pure black backdrop: looks best on TVs (true black on OLED) and costs nothing. */
+/** Custom glass prism emblem rendered from the generated high-res icon asset. */
+@Composable
+fun PrismMark(size: Dp = 28.dp, modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(tv.prism.app.R.drawable.prism_icon),
+        contentDescription = "Prism",
+        contentScale = ContentScale.Crop,
+        modifier = modifier.size(size).clip(RoundedCornerShape(6.dp)),
+    )
+}
+
+/** Full Prism brand lockup: luminous glass prism icon + bold geometric PRISM wordmark. */
+@Composable
+fun PrismLogo(modifier: Modifier = Modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        PrismMark(size = 32.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "PRISM",
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 3.sp,
+            color = Palette.Text,
+        )
+    }
+}
+
+/** Pure pitch-black backdrop for maximum contrast on OLED and local-dimming TVs. */
 fun Modifier.appBackground(): Modifier = this.background(Palette.Bg)
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = Palette.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = modifier)
+    Text(text, color = Palette.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp, modifier = modifier)
+}
+
+/** Small rounded pill tag used across hero headers, lists, and badges. */
+@Composable
+fun MetaPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    bg: Color = Color.White.copy(alpha = 0.09f),
+    fg: Color = Palette.Text.copy(alpha = 0.88f),
+) {
+    Text(
+        text = text,
+        color = fg,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.4.sp,
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }
 
 @Composable

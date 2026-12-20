@@ -18,7 +18,7 @@ import java.util.TimeZone
 class StalkerProvider(private val source: Source.Stalker, private val http: OkHttpClient) : Provider {
     private val mac = source.mac.trim().uppercase()
     private val profile = StbProfile.of(source.model)
-    private val portalUrl = normalizeBase(source.portal) + "/"
+    private var portalUrl = normalizeBase(source.portal) + "/"
     private val lock = Mutex()
     private var endpoint: String? = null
     private var token: String? = null
@@ -37,10 +37,14 @@ class StalkerProvider(private val source: Source.Stalker, private val http: OkHt
         var lastError: Exception? = null
         for (candidate in StalkerEndpoints.candidates(source.portal)) {
             try {
-                val js = request(candidate, mapOf("type" to "stb", "action" to "handshake", "token" to ""))
+                val (js, finalUrl) = requestWithFinalUrl(candidate, mapOf("type" to "stb", "action" to "handshake", "token" to ""))
                 val t = (js as? JSONObject)?.optString("token").orEmpty()
                 if (t.isNotEmpty()) {
-                    endpoint = candidate
+                    // Lock onto the post-redirect endpoint so OkHttp never strips Authorization on cross-host 302s.
+                    endpoint = finalUrl
+                    val u = finalUrl.toHttpUrl()
+                    val portSuffix = if ((u.scheme == "http" && u.port == 80) || (u.scheme == "https" && u.port == 443)) "" else ":${u.port}"
+                    portalUrl = "${u.scheme}://${u.host}$portSuffix/c/"
                     token = t
                     activateProfile()
                     return@withLock
@@ -74,14 +78,17 @@ class StalkerProvider(private val source: Source.Stalker, private val http: OkHt
     }
 
     /** Raw portal call; returns the `js` payload. */
-    private suspend fun request(url: String, params: Map<String, String>): Any? {
+    private suspend fun request(url: String, params: Map<String, String>): Any? =
+        requestWithFinalUrl(url, params).first
+
+    private suspend fun requestWithFinalUrl(url: String, params: Map<String, String>): Pair<Any?, String> {
         val full = url.toHttpUrl().newBuilder()
             .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }
             .addQueryParameter("JsHttpRequest", "1-xml")
             .build().toString()
-        val body = Http.get(http, full, baseHeaders)
+        val (body, finalUrl) = Http.getWithFinalUrl(http, full, baseHeaders)
         if (body.contains("Authorization failed", ignoreCase = true)) throw AuthExpired()
-        return JSONObject(body).opt("js")
+        return JSONObject(body).opt("js") to finalUrl
     }
 
     private suspend fun call(params: Map<String, String>): Any? {
@@ -153,7 +160,7 @@ class StalkerProvider(private val source: Source.Stalker, private val http: OkHt
         val params = buildMap {
             put("type", "vod"); put("action", "get_ordered_list"); put("p", page.toString())
             put("genre", "*"); put("sortby", "added"); put("fav", "0")
-            put("category", if (query.isNullOrBlank()) categoryId else "*")
+            put("category", categoryId)
             if (!query.isNullOrBlank()) put("search", query)
         }
         val js = call(params) as? JSONObject ?: return VodPage(emptyList(), page, page)
@@ -359,6 +366,7 @@ object StalkerEndpoints {
             val root = base.removeSuffix("/c")
             out += "$root/server/load.php"
             out += "$root/portal.php"
+            out += "$root/stalker_portal/server/load.php"
         }
         if (base.endsWith(".php")) out += base
         out += "$base/portal.php"

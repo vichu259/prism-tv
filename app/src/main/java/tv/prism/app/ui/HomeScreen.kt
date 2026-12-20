@@ -1,9 +1,15 @@
 package tv.prism.app.ui
 
+import android.view.KeyEvent as AndroidKey
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,10 +41,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,46 +81,76 @@ fun HomeScreen(vm: AppViewModel, state: UiState) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().appBackground()) {
-        Header(vm, state)
-        when (state.section) {
-            Section.Home -> HomeHub(vm, state)
-            Section.Live -> LiveSection(vm, state)
-            Section.Vod -> VodSection(vm, state)
+    if (state.section == Section.Home) {
+        Box(Modifier.fillMaxSize().background(Palette.Bg)) {
+            HomeHub(vm, state)
+            Header(vm, state, floating = true)
+        }
+    } else {
+        Column(Modifier.fillMaxSize().appBackground()) {
+            Header(vm, state, floating = false)
+            when (state.section) {
+                Section.Live -> LiveSection(vm, state)
+                Section.Vod -> VodSection(vm, state)
+                Section.Home -> Unit
+            }
         }
     }
 }
 
 /** Top bar: app name, the Home / Live TV / Video Club tabs (OK switches), clock and source actions. */
 @Composable
-private fun Header(vm: AppViewModel, state: UiState) {
+private fun Header(vm: AppViewModel, state: UiState, floating: Boolean = false) {
     val tabs = buildList {
         add(Section.Home to "Home")
         add(Section.Live to "Live TV")
         if (state.hasVod) add(Section.Vod to "Video Club")
     }
-    Row(
-        Modifier.fillMaxWidth().padding(start = 36.dp, end = 24.dp, top = 18.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        Modifier.fillMaxWidth().padding(start = 48.dp, end = 36.dp, top = 16.dp, bottom = 8.dp),
     ) {
-        Text(
-            "Prism", fontSize = 26.sp, fontWeight = FontWeight.Bold,
-            style = androidx.compose.ui.text.TextStyle(brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(Palette.Text, Palette.Accent, Palette.AccentWarm))),
-        )
-        Spacer(Modifier.width(28.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PrismLogo(Modifier.align(Alignment.CenterStart))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
             tabs.forEach { (section, title) ->
-                // OK switches; focus alone never does (focus also lands here on its own when the
-                // content below is replaced, e.g. opening a title or leaving the player).
                 SectionTab(title, selected = state.section == section) { vm.setSection(section) }
             }
         }
-        Spacer(Modifier.weight(1f))
-        Clock()
-        Spacer(Modifier.width(18.dp))
-        Button(onClick = vm::reload, colors = ButtonDefaults.colors(containerColor = Palette.Panel)) { Icon(Icons.Default.Refresh, "Reload channels", Modifier.size(18.dp)) }
-        Spacer(Modifier.width(8.dp))
-        Button(onClick = vm::showSetup, colors = ButtonDefaults.colors(containerColor = Palette.Panel)) { Icon(Icons.Default.Settings, "Sources", Modifier.size(18.dp)) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            Clock()
+            Spacer(Modifier.width(18.dp))
+            HeaderIconButton(Icons.Default.Refresh, "Reload channels", vm::reload)
+            Spacer(Modifier.width(8.dp))
+            HeaderIconButton(Icons.Default.Settings, "Sources", vm::showSetup)
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+            border = androidx.tv.material3.Border(BorderStroke(1.dp, Palette.Hairline), shape = RoundedCornerShape(50)),
+            focusedBorder = androidx.tv.material3.Border(BorderStroke(2.dp, Palette.Text), shape = RoundedCornerShape(50)),
+        ),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = Palette.Panel,
+            focusedContainerColor = Palette.PanelHi,
+            contentColor = Palette.Muted,
+            focusedContentColor = Palette.Text,
+        ),
+    ) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, desc, Modifier.size(18.dp))
+        }
     }
 }
 
@@ -137,10 +180,10 @@ private fun SectionTab(title: String, selected: Boolean, onClick: () -> Unit) {
         scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
     ) {
         Column(Modifier.padding(horizontal = 22.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, fontSize = 17.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            Spacer(Modifier.height(3.dp))
+            Text(title, fontSize = 17.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+            Spacer(Modifier.height(4.dp))
             Box(
-                Modifier.width(18.dp).height(2.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(1.dp))
+                Modifier.width(26.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
                     .background(if (selected) Palette.Accent else Color.Transparent),
             )
         }
@@ -150,46 +193,208 @@ private fun SectionTab(title: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun LiveSection(vm: AppViewModel, state: UiState) {
     val railFocused = remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxSize().padding(start = 24.dp, top = 8.dp, bottom = 16.dp)) {
-        CategoryRail(vm, state, Modifier.width(190.dp).fillMaxHeight().onFocusChanged { railFocused.value = it.hasFocus })
-        Spacer(Modifier.width(12.dp))
-        when {
-            state.loading -> CenterMessage("Loading channels…", Modifier.weight(1f))
-            state.loadError != null -> ErrorPane(state.loadError, vm, Modifier.weight(1f))
-            else -> {
-                ChannelColumn(vm, state, { railFocused.value }, Modifier.weight(0.55f).fillMaxHeight())
-                Spacer(Modifier.width(16.dp))
-                PreviewPane(vm, state, Modifier.weight(0.45f).fillMaxHeight().padding(end = 24.dp))
+    val searchFocused = remember { mutableStateOf(false) }
+    val fixed = listOf(UiState.FAVORITES to "★ Favorites", UiState.ALL to "All channels")
+    val activeCategoryTitle = remember(state.categoryId, state.groups) {
+        resolveCategoryTitle(state.categoryId, fixed, state.groups, "All channels")
+    }
+
+    Row(Modifier.fillMaxSize().padding(top = 4.dp, bottom = 14.dp)) {
+        CategorySidebar(
+            title = "CATEGORIES",
+            fixed = fixed,
+            groups = state.groups,
+            expanded = state.expanded,
+            selectedId = state.categoryId,
+            allEntry = true,
+            selectOnFocus = true,
+            onSelect = vm::selectCategory,
+            onToggle = vm::toggleLiveGroup,
+            modifier = Modifier
+                .width(236.dp)
+                .fillMaxHeight()
+                .onFocusChanged { railFocused.value = it.hasFocus },
+        )
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.Hairline))
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = 22.dp, end = 36.dp)) {
+            ContentToolbar(
+                searchQuery = state.query,
+                searchPlaceholder = "⌕  Search in $activeCategoryTitle",
+                onSearchChange = vm::search,
+                onSearchFocusChanged = { searchFocused.value = it },
+                viewToggleLabel = if (state.liveGridMode) "☰ List" else "▦ Grid",
+                onToggleView = vm::toggleLiveGridMode,
+            )
+            Spacer(Modifier.height(10.dp))
+            when {
+                state.loading -> CenterMessage("Loading channels…", Modifier.fillMaxWidth().weight(1f))
+                state.loadError != null -> ErrorPane(state.loadError, vm, Modifier.fillMaxWidth().weight(1f))
+                else -> Row(Modifier.fillMaxWidth().weight(1f)) {
+                    ChannelColumn(vm, state, { railFocused.value || searchFocused.value }, Modifier.weight(0.54f).fillMaxHeight())
+                    Spacer(Modifier.width(20.dp))
+                    PreviewPane(vm, state, Modifier.weight(0.46f).fillMaxHeight())
+                }
             }
         }
     }
 }
 
+fun resolveCategoryTitle(
+    selectedId: String?,
+    fixed: List<Pair<String, String>>,
+    groups: List<CategoryGroup>,
+    fallback: String,
+): String {
+    if (selectedId == null) return fallback
+    fixed.firstOrNull { it.first == selectedId }?.let { return it.second }
+    for (g in groups) {
+        if (g.id == selectedId) return "All ${g.title}"
+        val match = g.items.firstOrNull { it.category.id == selectedId }
+        if (match != null) return if (g.single) g.title else "${g.title} · ${match.label}"
+    }
+    return fallback
+}
+
+/** Always-visible Search bar + voice mic button + inline clear + List/Grid toggle at the top of the content pane. */
 @Composable
-private fun CategoryRail(vm: AppViewModel, state: UiState, modifier: Modifier) {
-    val fixed = listOf(UiState.FAVORITES to "Favorites", UiState.ALL to "All channels")
-    Column(modifier) {
-        GroupedRail(
-            fixed = fixed,
-            groups = state.groups,
-            expanded = state.expanded,
-            selectedId = state.categoryId.takeIf { state.query.isBlank() },
-            allEntry = true,
-            selectOnFocus = true,
-            onSelect = vm::selectCategory,
-            onToggle = vm::toggleLiveGroup,
-            modifier = Modifier.weight(1f),
+fun ContentToolbar(
+    searchQuery: String,
+    searchPlaceholder: String,
+    onSearchChange: (String) -> Unit,
+    onSearchFocusChanged: (Boolean) -> Unit = {},
+    viewToggleLabel: String,
+    onToggleView: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val voiceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()?.trim()
+            if (!spoken.isNullOrEmpty()) onSearchChange(spoken)
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+    ) {
+        TvTextField(
+            label = "",
+            value = searchQuery,
+            onValueChange = onSearchChange,
+            placeholder = searchPlaceholder,
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { onSearchFocusChanged(it.hasFocus) },
+        )
+        VoiceSearchButton(
+            onFocusChanged = onSearchFocusChanged,
+            onClick = {
+                val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                    )
+                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, searchPlaceholder.removePrefix("⌕").trim())
+                }
+                runCatching { voiceLauncher.launch(intent) }.onFailure {
+                    android.widget.Toast.makeText(context, "Voice search isn't available on this TV", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+        if (searchQuery.isNotEmpty()) {
+            ChipAction("✕") { onSearchChange("") }
+        }
+        ChipAction(viewToggleLabel, onToggleView)
+    }
+}
+
+@Composable
+private fun VoiceSearchButton(onFocusChanged: (Boolean) -> Unit, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+            border = androidx.tv.material3.Border(BorderStroke(1.dp, Palette.Accent.copy(alpha = 0.45f)), shape = RoundedCornerShape(50)),
+            focusedBorder = androidx.tv.material3.Border(BorderStroke(2.dp, Palette.Text), shape = RoundedCornerShape(50)),
+        ),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = Palette.PanelHi,
+            focusedContainerColor = Palette.Text,
+            contentColor = Palette.Accent,
+            focusedContentColor = Color.Black,
+        ),
+        modifier = Modifier.onFocusChanged {
+            focused = it.isFocused
+            onFocusChanged(it.hasFocus)
+        },
+    ) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            MicIcon(color = if (focused) Color.Black else Palette.Accent, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** Crisp vector microphone glyph drawn with Canvas so we avoid pulling in material-icons-extended. */
+@Composable
+private fun MicIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.11f
+        // Capsule mic head
+        val capW = w * 0.34f
+        val capH = h * 0.48f
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset((w - capW) / 2f, h * 0.08f),
+            size = androidx.compose.ui.geometry.Size(capW, capH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(capW / 2f, capW / 2f),
+        )
+        // Cradle U-arc
+        val arcW = w * 0.62f
+        val arcH = h * 0.52f
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset((w - arcW) / 2f, h * 0.22f),
+            size = androidx.compose.ui.geometry.Size(arcW, arcH),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            ),
+        )
+        // Stem
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(w / 2f, h * 0.74f),
+            end = androidx.compose.ui.geometry.Offset(w / 2f, h * 0.90f),
+            strokeWidth = stroke,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        // Base
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(w * 0.30f, h * 0.90f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.70f, h * 0.90f),
+            strokeWidth = stroke,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
         )
     }
 }
 
-/**
- * Two-level category rail: fixed entries, then languages (or themes) that open on OK to show their
- * categories. [selectOnFocus] makes categories select as focus passes over them (cheap for Live,
- * where everything is already loaded); Video Club selects on OK so scrolling doesn't hit the portal.
- */
+/** Always-visible left category sidebar styled in pure-black + electric cyan; auto-scrolls to the active category. */
 @Composable
-fun GroupedRail(
+fun CategorySidebar(
+    title: String,
     fixed: List<Pair<String, String>>,
     groups: List<CategoryGroup>,
     expanded: Set<String>,
@@ -200,34 +405,109 @@ fun GroupedRail(
     onToggle: (CategoryGroup) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        items(fixed, key = { it.first }) { (id, title) ->
-            RailItem(title, selected = selectedId == id, selectOnFocus = selectOnFocus) { onSelect(id) }
+    val listState = rememberLazyListState()
+    val selectedIndex = remember(fixed, groups, expanded, selectedId, allEntry) {
+        var idx = 1 // 0 is the header label
+        for ((id, _) in fixed) {
+            if (selectedId == id) return@remember idx
+            idx++
+        }
+        for (g in groups) {
+            if (g.single) {
+                if (selectedId == g.items.first().category.id) return@remember idx
+                idx++
+            } else {
+                val open = g.id in expanded
+                val inside = selectedId == g.id || g.items.any { it.category.id == selectedId }
+                if (!open && inside) return@remember idx
+                idx++
+                if (open) {
+                    if (allEntry) {
+                        if (selectedId == g.id) return@remember idx
+                        idx++
+                    }
+                    for (gc in g.items) {
+                        if (selectedId == gc.category.id) return@remember idx
+                        idx++
+                    }
+                }
+            }
+        }
+        0
+    }
+    LaunchedEffect(Unit) {
+        if (selectedIndex > 2) listState.scrollToItem((selectedIndex - 2).coerceAtLeast(0))
+    }
+
+    LazyColumn(
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+        modifier = modifier.background(Color(0xFF060608)),
+    ) {
+        item(key = "__header") {
+            Text(
+                title,
+                color = Palette.Muted.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.8.sp,
+                modifier = Modifier.padding(start = 10.dp, bottom = 8.dp),
+            )
+        }
+        items(fixed, key = { it.first }) { (id, label) ->
+            SidebarRow(
+                label = label,
+                selected = selectedId == id,
+                selectOnFocus = selectOnFocus,
+                onClick = { onSelect(id) },
+            )
         }
         groups.forEach { g ->
             if (g.single) {
                 val c = g.items.first().category
-                item(key = g.id) { RailItem(g.title, selected = selectedId == c.id, selectOnFocus = selectOnFocus) { onSelect(c.id) } }
+                item(key = g.id) {
+                    SidebarRow(
+                        label = g.title,
+                        selected = selectedId == c.id,
+                        selectOnFocus = selectOnFocus,
+                        onClick = { onSelect(c.id) },
+                    )
+                }
                 return@forEach
             }
             val open = g.id in expanded
             val inside = selectedId == g.id || g.items.any { it.category.id == selectedId }
             item(key = g.id) {
-                ListItem(
-                    // A closed group lights up when the current category is inside it, so you can find your way back.
+                SidebarRow(
+                    label = g.title,
                     selected = !open && inside,
+                    trailing = if (open) "▾" else "${g.items.size} ▸",
+                    bold = true,
+                    selectOnFocus = false,
                     onClick = { onToggle(g) },
-                    headlineContent = { Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
-                    trailingContent = { Text(if (open) "▾" else "▸  ${g.items.size}", fontSize = 13.sp) },
-                    colors = ListItemDefaults.colors(selectedContainerColor = Palette.PanelHi, selectedContentColor = Palette.Text, contentColor = Palette.Text),
                 )
             }
             if (open) {
-                if (allEntry) item(key = "${g.id}#all") {
-                    RailItem("All ${g.title}", selected = selectedId == g.id, selectOnFocus = selectOnFocus, indent = true) { onSelect(g.id) }
+                if (allEntry) {
+                    item(key = "${g.id}#all") {
+                        SidebarRow(
+                            label = "All ${g.title}",
+                            selected = selectedId == g.id,
+                            indent = true,
+                            selectOnFocus = selectOnFocus,
+                            onClick = { onSelect(g.id) },
+                        )
+                    }
                 }
                 items(g.items, key = { "${g.id}#${it.category.id}" }) { gc ->
-                    RailItem(gc.label, selected = selectedId == gc.category.id, selectOnFocus = selectOnFocus, indent = true) { onSelect(gc.category.id) }
+                    SidebarRow(
+                        label = gc.label,
+                        selected = selectedId == gc.category.id,
+                        indent = true,
+                        selectOnFocus = selectOnFocus,
+                        onClick = { onSelect(gc.category.id) },
+                    )
                 }
             }
         }
@@ -235,57 +515,116 @@ fun GroupedRail(
 }
 
 @Composable
-fun RailItem(title: String, selected: Boolean, selectOnFocus: Boolean = true, indent: Boolean = false, onSelect: () -> Unit) {
-    ListItem(
-        selected = selected,
-        onClick = onSelect,
-        headlineContent = {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = if (indent) 15.sp else 16.sp,
-                modifier = if (indent) Modifier.padding(start = 14.dp) else Modifier)
-        },
-        colors = ListItemDefaults.colors(
-            selectedContainerColor = Palette.PanelHi,
-            selectedContentColor = Palette.Text,
-            contentColor = Palette.Muted,
+private fun SidebarRow(
+    label: String,
+    selected: Boolean,
+    trailing: String? = null,
+    indent: Boolean = false,
+    bold: Boolean = false,
+    selectOnFocus: Boolean = false,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(border = androidx.tv.material3.Border.None),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Palette.Accent.copy(alpha = 0.14f) else Color.Transparent,
+            focusedContainerColor = Palette.Text,
+            contentColor = if (selected) Palette.Accent else Palette.Muted,
+            focusedContentColor = Color.Black,
         ),
-        // Selecting on focus makes the channel list follow the rail as you scroll, like a set-top box.
-        modifier = if (selectOnFocus) Modifier.onFocusChanged { if (it.isFocused) onSelect() } else Modifier,
-    )
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged {
+                focused = it.isFocused
+                if (selectOnFocus && it.isFocused) onClick()
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = if (indent) 20.dp else 10.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        ) {
+            if (selected && !focused) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Palette.Accent),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                label,
+                fontSize = if (indent) 13.5.sp else 14.5.sp,
+                fontWeight = if (selected || bold || focused) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (trailing != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(trailing, fontSize = 11.sp)
+            }
+        }
+    }
 }
 
 @Composable
-private fun ChannelColumn(vm: AppViewModel, state: UiState, railFocused: () -> Boolean, modifier: Modifier) {
+fun ChipAction(label: String, onClick: () -> Unit) {
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+            border = androidx.tv.material3.Border(BorderStroke(1.dp, Palette.Hairline), shape = RoundedCornerShape(50)),
+            focusedBorder = androidx.tv.material3.Border(BorderStroke(2.dp, Palette.Text), shape = RoundedCornerShape(50)),
+        ),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = Palette.PanelHi,
+            focusedContainerColor = Palette.Text,
+            contentColor = Palette.Text,
+            focusedContentColor = Color.Black,
+        ),
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun ChannelColumn(
+    vm: AppViewModel,
+    state: UiState,
+    blockAutoFocus: () -> Boolean,
+    modifier: Modifier,
+) {
     val listState = rememberLazyListState()
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val focusTarget = remember { FocusRequester() }
-    val searchFocused = remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
 
     val targetId = state.focused?.id?.takeIf { id -> state.channels.any { it.id == id } } ?: state.channels.firstOrNull()?.id
 
-    // Land on the current channel (not the search box) when the list appears or we return from fullscreen.
+    // Land on the current channel (not the search box or rail) when the list appears or we return from fullscreen.
     LaunchedEffect(state.channels.size, state.categoryId, state.liveGridMode) {
         val idx = state.channels.indexOfFirst { it.id == targetId }
         if (idx > 0) {
             if (state.liveGridMode) gridState.scrollToItem(idx) else listState.scrollToItem((idx - 3).coerceAtLeast(0))
         }
         withFrameNanos { }
-        if (!railFocused() && !searchFocused.value) runCatching { focusTarget.requestFocus() }
+        if (!blockAutoFocus()) runCatching { focusTarget.requestFocus() }
     }
 
     Column(modifier) {
-        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(bottom = 10.dp)) {
-            TvTextField(
-                label = "",
-                value = state.query,
-                onValueChange = vm::search,
-                placeholder = "Search ${state.lineup.channels.size} channels",
-                keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-                modifier = Modifier.weight(1f).onFocusChanged { searchFocused.value = it.hasFocus },
-            )
-            Spacer(Modifier.width(10.dp))
-            ViewModeButton(listMode = !state.liveGridMode, onClick = vm::toggleLiveGridMode)
-        }
         if (state.channels.isEmpty()) {
             val msg = when {
                 state.query.isNotBlank() -> "No channels match \"${state.query}\""
@@ -298,11 +637,11 @@ private fun ChannelColumn(vm: AppViewModel, state: UiState, railFocused: () -> B
         if (state.liveGridMode) {
             // Card mode: channel tiles; same focus/preview/fullscreen/favorite behaviour as the list.
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(150.dp),
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(148.dp),
                 state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 items(state.channels.size, key = { state.channels[it].id }) { i ->
@@ -321,7 +660,12 @@ private fun ChannelColumn(vm: AppViewModel, state: UiState, railFocused: () -> B
             }
             return@Column
         }
-        LazyColumn(state = listState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             items(state.channels, key = { it.id }) { ch ->
                 val isFocusedTarget = ch.id == targetId
                 ChannelRow(
@@ -387,34 +731,62 @@ private fun ChannelRow(
     onLongClick: () -> Unit,
     modifier: Modifier,
 ) {
-    ListItem(
-        selected = playing,
-        onClick = onClick,
-        onLongClick = onLongClick,
-        leadingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${ch.number}", fontSize = 14.sp, color = Palette.Muted, modifier = Modifier.width(40.dp))
+    Column(modifier.fillMaxWidth()) {
+        androidx.tv.material3.Surface(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+            scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
+            border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+                border = androidx.tv.material3.Border.None,
+                focusedBorder = androidx.tv.material3.Border(BorderStroke(1.5.dp, Palette.Text), shape = RoundedCornerShape(12.dp)),
+            ),
+            colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+                containerColor = if (playing) Palette.Accent.copy(alpha = 0.14f) else Color.Transparent,
+                focusedContainerColor = Color.White.copy(alpha = 0.13f),
+                contentColor = Palette.Text,
+                focusedContentColor = Palette.Text,
+            ),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (playing) Palette.Accent else Color.Transparent),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "${ch.number}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.Muted,
+                    modifier = Modifier.width(38.dp),
+                )
                 Logo(ch.logo, ch.name, 40.dp)
-            }
-        },
-        headlineContent = { Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp) },
-        supportingContent = now?.let { p ->
-            {
-                Column {
-                    Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                    Spacer(Modifier.height(4.dp))
-                    ProgressLine(p.progress(nowMs))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    if (now != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = Palette.Muted)
+                        Spacer(Modifier.height(4.dp))
+                        ProgressLine(now.progress(nowMs))
+                    }
+                }
+                if (favorite) {
+                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Default.Star, "Favorite", tint = Palette.Fav, modifier = Modifier.size(16.dp))
                 }
             }
-        },
-        trailingContent = if (favorite) ({ Icon(Icons.Default.Star, "Favorite", tint = Palette.Fav, modifier = Modifier.size(18.dp)) }) else null,
-        colors = ListItemDefaults.colors(
-            selectedContainerColor = Palette.Accent.copy(alpha = 0.18f),
-            selectedContentColor = Palette.Text,
-            contentColor = Palette.Text,
-        ),
-        modifier = modifier.onFocusChanged { if (it.isFocused) onFocus() },
-    )
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(0.5.dp).background(Color.White.copy(alpha = 0.06f)))
+    }
 }
 
 @Composable
@@ -427,7 +799,12 @@ private fun PreviewPane(vm: AppViewModel, state: UiState, modifier: Modifier) {
 
     Column(modifier) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Color.Black),
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.Black)
+                .border(1.dp, Palette.Hairline, RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (state.playing != null) VideoSurface(vm.player.player, Modifier.fillMaxSize(), showSubtitles = false)
@@ -436,23 +813,38 @@ private fun PreviewPane(vm: AppViewModel, state: UiState, modifier: Modifier) {
                 ch == null -> Text("Pick a channel", color = Palette.Muted)
                 err != null && state.playing?.id == ch.id -> Text(err, color = Palette.Error, modifier = Modifier.padding(24.dp))
                 playState == PlayState.Loading || state.playing?.id != ch.id -> Text("Tuning…", color = Palette.Muted)
-                else -> Unit
+                else -> MetaPill(
+                    "● LIVE",
+                    bg = Color.Black.copy(alpha = 0.65f),
+                    fg = Palette.Live,
+                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                )
             }
         }
         if (ch != null) {
-            Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Logo(ch.logo, ch.name, 56.dp)
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(ch.name, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Channel ${ch.number}", color = Palette.Muted, fontSize = 14.sp)
+            Spacer(Modifier.height(14.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Palette.Panel.copy(alpha = 0.72f))
+                    .border(1.dp, Palette.Hairline, RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Logo(ch.logo, ch.name, 50.dp)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text(ch.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Channel ${ch.number}", color = Palette.Muted, fontSize = 13.sp)
+                    }
                 }
+                Spacer(Modifier.height(14.dp))
+                NowNext(state.epg[ch.id].orEmpty(), now)
+                Spacer(Modifier.weight(1f))
+                Text("OK  Fullscreen    ·    Hold OK  Favorite", color = Palette.Muted, fontSize = 12.sp)
             }
-            Spacer(Modifier.height(16.dp))
-            NowNext(state.epg[ch.id].orEmpty(), now)
-            Spacer(Modifier.weight(1f))
-            Text("OK  Watch fullscreen     Hold OK  Favorite", color = Palette.Muted, fontSize = 13.sp)
         }
     }
 }
