@@ -20,8 +20,10 @@ import tv.prism.app.data.Lineup
 import tv.prism.app.data.LineupCache
 import tv.prism.app.data.Programme
 import tv.prism.app.data.Provider
+import tv.prism.app.data.RemoteSubtitle
 import tv.prism.app.data.Source
 import tv.prism.app.data.SourceStore
+import tv.prism.app.data.SubtitleSearch
 import tv.prism.app.data.VodEpisode
 import tv.prism.app.data.VodItem
 import tv.prism.app.data.VodSeason
@@ -30,6 +32,15 @@ import tv.prism.app.player.PlayerManager
 enum class Screen { Setup, Home, Player, VodPlayer }
 
 enum class Section { Home, Live, Vod }
+
+/** State for the online subtitle search & download side panel. */
+data class SubtitleDownloadState(
+    val queryTitle: String = "",
+    val searching: Boolean = false,
+    val downloadingId: String? = null,
+    val results: List<RemoteSubtitle> = emptyList(),
+    val error: String? = null,
+)
 
 /** Video Club browsing state. */
 data class VodState(
@@ -110,6 +121,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Resolve-stage errors (portal refused the link); player errors come from [PlayerManager.error]. */
     val playError = MutableStateFlow<String?>(null)
+
+    private val _subtitleDownload = MutableStateFlow(SubtitleDownloadState())
+    val subtitleDownload: StateFlow<SubtitleDownloadState> = _subtitleDownload.asStateFlow()
+    private var subtitleJob: Job? = null
 
     private var provider: Provider? = null
     private var previewJob: Job? = null
@@ -362,7 +377,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val list = runCatching { p.nowNext(channel) }.getOrDefault(emptyList())
                 .filter { it.endMs > now }
-            _ui.update { it.copy(epg = it.epg + (channel.id to list)) }
+            _ui.update { state ->
+                val updated = LinkedHashMap(state.epg).apply {
+                    remove(channel.id)
+                    put(channel.id, list)
+                    while (size > 60) remove(keys.first())
+                }
+                state.copy(epg = updated)
+            }
         }
     }
 
@@ -575,12 +597,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val eps = runCatching { provider?.vodEpisodes(item, season) }.getOrNull().orEmpty()
             updateVod { if (it.playing?.id == item.id && it.playingSeason?.id == season.id) it.copy(playingEpisodes = eps) else it }
         }
+        val cachedSub = SubtitleSearch.cached(getApplication(), resumeKey(item, episode))
         playError.value = null
         _ui.update { it.copy(screen = Screen.VodPlayer) }
         viewModelScope.launch {
             runCatching { resolve(p) }
-                .onSuccess { player.play(it, start) }
+                .onSuccess { stream ->
+                    val withSub = if (cachedSub != null) {
+                        stream.copy(subtitles = stream.subtitles.filterNot { it.url == cachedSub.url } + cachedSub)
+                    } else stream
+                    player.play(withSub, start)
+                }
                 .onFailure { e -> playError.value = e.message ?: "Couldn't open ${item.name}" }
+        }
+    }
+
+    fun downloadedSubtitleLabel(item: VodItem, episode: VodEpisode? = null): String? =
+        SubtitleSearch.cached(getApplication(), resumeKey(item, episode))?.label
+
+    fun searchSubtitles(item: VodItem, season: VodSeason? = null, episode: VodEpisode? = null) {
+        val (clean, _) = SubtitleSearch.cleanTitle(item.displayName, item.year)
+        val label = clean + if (season != null && episode != null && season.number > 0) " S${season.number}E${episode.number}" else ""
+        subtitleJob?.cancel()
+        _subtitleDownload.value = SubtitleDownloadState(queryTitle = label, searching = true)
+        subtitleJob = viewModelScope.launch {
+            runCatching { SubtitleSearch.search(item.displayName, item.year, season?.number, episode?.number) }
+                .onSuccess { list ->
+                    _subtitleDownload.value = SubtitleDownloadState(
+                        queryTitle = label,
+                        results = list,
+                        error = if (list.isEmpty()) "No subtitles found for \"$clean\"" else null,
+                    )
+                }
+                .onFailure { e ->
+                    _subtitleDownload.value = SubtitleDownloadState(
+                        queryTitle = label,
+                        error = e.message ?: "Couldn't search subtitles",
+                    )
+                }
+        }
+    }
+
+    fun downloadSubtitle(
+        sub: RemoteSubtitle,
+        item: VodItem,
+        episode: VodEpisode? = null,
+        applyNow: Boolean,
+        onDone: () -> Unit,
+    ) {
+        val key = resumeKey(item, episode)
+        _subtitleDownload.update { it.copy(downloadingId = sub.id, error = null) }
+        viewModelScope.launch {
+            runCatching { SubtitleSearch.download(getApplication(), sub, key) }
+                .onSuccess { file ->
+                    _subtitleDownload.update { it.copy(downloadingId = null) }
+                    if (applyNow) player.attachSubtitle(file) else player.preferSubtitles(file.language)
+                    onDone()
+                }
+                .onFailure { e ->
+                    _subtitleDownload.update { it.copy(downloadingId = null, error = e.message ?: "Download failed") }
+                }
         }
     }
 

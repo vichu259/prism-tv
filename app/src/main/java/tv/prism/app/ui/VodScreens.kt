@@ -302,7 +302,10 @@ fun Poster(item: VodItem, modifier: Modifier) {
 @Composable
 private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<String>) {
     val playFocus = remember { FocusRequester() }
-    BackHandler { vm.closeVod() }
+    var subPanelOpen by remember(item.id) { mutableStateOf(false) }
+    var downloadedSub by remember(item.id) { mutableStateOf(vm.downloadedSubtitleLabel(item)) }
+    val subState by vm.subtitleDownload.collectAsState()
+    BackHandler { if (subPanelOpen) subPanelOpen = false else vm.closeVod() }
     // Land on Play (movie) or the first season (show) once we know which it is.
     // Only on first arrival: picking another season later must leave focus on the season chips.
     var placed by remember(item.id) { mutableStateOf(false) }
@@ -312,47 +315,89 @@ private fun VodDetail(vm: AppViewModel, item: VodItem, v: VodState, favIds: Set<
             placed = runCatching { playFocus.requestFocus() }.isSuccess
         }
     }
+    LaunchedEffect(subPanelOpen) {
+        if (!subPanelOpen && placed) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { playFocus.requestFocus() }
+        }
+    }
 
-    Row(Modifier.fillMaxSize().padding(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 24.dp)) {
-        Poster(item, Modifier.width(240.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)))
-        Spacer(Modifier.width(32.dp))
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            item.network?.let { Text(it.uppercase(), color = Palette.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp) }
-            Text(item.displayName, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(6.dp))
-            val meta = listOfNotNull(
-                item.year.ifBlank { null },
-                item.rating.ifBlank { null }?.let { "IMDb $it" },
-                item.durationMin.takeIf { it > 0 && v.seasons.isEmpty() }?.let { "${it / 60}h ${it % 60}m".removePrefix("0h ") },
-                v.seasons.size.takeIf { it > 1 }?.let { "$it seasons" },
-                AddedDate.label(item.addedMs).ifBlank { null }?.let { "Added $it" },
-            )
-            if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), color = Palette.Muted, fontSize = 16.sp)
-            if (item.description.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    item.description, color = Palette.Text.copy(alpha = 0.85f), fontSize = 15.sp, lineHeight = 22.sp,
-                    maxLines = if (v.seasons.isEmpty()) 8 else 3, overflow = TextOverflow.Ellipsis,
+    Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize().padding(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 24.dp)) {
+            Poster(item, Modifier.width(240.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)))
+            Spacer(Modifier.width(32.dp))
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                item.network?.let { Text(it.uppercase(), color = Palette.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp) }
+                Text(item.displayName, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                val meta = listOfNotNull(
+                    item.year.ifBlank { null },
+                    item.rating.ifBlank { null }?.let { "IMDb $it" },
+                    item.durationMin.takeIf { it > 0 && v.seasons.isEmpty() }?.let { "${it / 60}h ${it % 60}m".removePrefix("0h ") },
+                    v.seasons.size.takeIf { it > 1 }?.let { "$it seasons" },
+                    AddedDate.label(item.addedMs).ifBlank { null }?.let { "Added $it" },
                 )
+                if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), color = Palette.Muted, fontSize = 16.sp)
+                if (item.description.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        item.description, color = Palette.Text.copy(alpha = 0.85f), fontSize = 15.sp, lineHeight = 22.sp,
+                        maxLines = if (v.seasons.isEmpty()) 8 else 3, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                when {
+                    v.detailLoading -> Text("Loading…", color = Palette.Muted, fontSize = 16.sp)
+                    v.seasons.isEmpty() -> MovieActions(
+                        vm = vm,
+                        item = item,
+                        playFocus = playFocus,
+                        isFavorite = HistoryEntry.vodKey(item.id) in favIds,
+                        downloadedSub = downloadedSub,
+                        onDownloadSubtitles = {
+                            subPanelOpen = true
+                            vm.searchSubtitles(item)
+                        },
+                    )
+                    else -> SeasonsAndEpisodes(vm, item, v, playFocus, HistoryEntry.vodKey(item.id) in favIds)
+                }
             }
-            Spacer(Modifier.height(18.dp))
-            when {
-                v.detailLoading -> Text("Loading…", color = Palette.Muted, fontSize = 16.sp)
-                v.seasons.isEmpty() -> MovieActions(vm, item, playFocus, HistoryEntry.vodKey(item.id) in favIds)
-                else -> SeasonsAndEpisodes(vm, item, v, playFocus, HistoryEntry.vodKey(item.id) in favIds)
-            }
+        }
+
+        if (subPanelOpen) {
+            SubtitleDownloadPanel(
+                state = subState,
+                onSelect = { sub ->
+                    vm.downloadSubtitle(sub, item, applyNow = false) {
+                        downloadedSub = vm.downloadedSubtitleLabel(item)
+                        subPanelOpen = false
+                    }
+                },
+                onRetry = { vm.searchSubtitles(item) },
+                onClose = { subPanelOpen = false },
+            )
         }
     }
 }
 
 @Composable
-private fun MovieActions(vm: AppViewModel, item: VodItem, playFocus: FocusRequester, isFavorite: Boolean) {
+private fun MovieActions(
+    vm: AppViewModel,
+    item: VodItem,
+    playFocus: FocusRequester,
+    isFavorite: Boolean,
+    downloadedSub: String?,
+    onDownloadSubtitles: () -> Unit,
+) {
     val resume = vm.resumeMs(item)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = { vm.playVod(item) }, modifier = Modifier.focusRequester(playFocus)) {
             Text(if (resume > 0) "▶  Resume from ${formatTime(resume)}" else "▶  Play")
         }
         if (resume > 0) OutlinedButton(onClick = { vm.playVod(item, fromStart = true) }) { Text("Start over") }
+        OutlinedButton(onClick = onDownloadSubtitles) {
+            Text(if (downloadedSub != null) "CC  Subtitles ✓" else "CC  Download subtitles")
+        }
         FavoriteButton(vm, item, isFavorite)
     }
 }
@@ -447,10 +492,15 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
     var duration by remember { mutableLongStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
+    var subDownloadOpen by remember { mutableStateOf(false) }
     val subtitleTracks by vm.player.textTracks.collectAsState()
+    val subtitleAppearance by vm.player.subtitleAppearance.collectAsState()
+    val subState by vm.subtitleDownload.collectAsState()
 
     BackHandler { vm.closeVodPlayer() }
-    LaunchedEffect(panelOpen) { if (!panelOpen) runCatching { focus.requestFocus() } }
+    LaunchedEffect(panelOpen, subDownloadOpen) {
+        if (!panelOpen && !subDownloadOpen) runCatching { focus.requestFocus() }
+    }
     LaunchedEffect(poke) {
         barVisible = true
         delay(4_000)
@@ -477,7 +527,7 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
             .focusable()
             .onKeyEvent { e ->
                 // While the subtitle panel is open its list handles the D-pad.
-                if (panelOpen || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (panelOpen || subDownloadOpen || e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val ne = e.nativeKeyEvent
                 // Holding a skip key speeds up: 10 s steps become 60 s after a moment.
                 val boost = if (ne.repeatCount > 5) 6 else 1
@@ -498,7 +548,7 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
                 true
             },
     ) {
-        VideoSurface(vm.player.player, Modifier.fillMaxSize())
+        VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance)
 
         val err = resolveError ?: playerError
         if (err != null) {
@@ -546,7 +596,30 @@ fun VodPlayerScreen(vm: AppViewModel, state: UiState) {
             }
         }
 
-        if (panelOpen) TrackPanel(vm.player) { panelOpen = false }
+        if (panelOpen) {
+            TrackPanel(
+                player = vm.player,
+                onDownloadSubtitles = {
+                    panelOpen = false
+                    subDownloadOpen = true
+                    vm.searchSubtitles(item, state.vod.playingSeason, state.vod.playingEpisode)
+                },
+                onClose = { panelOpen = false },
+            )
+        }
+
+        if (subDownloadOpen) {
+            SubtitleDownloadPanel(
+                state = subState,
+                onSelect = { sub ->
+                    vm.downloadSubtitle(sub, item, state.vod.playingEpisode, applyNow = true) {
+                        subDownloadOpen = false
+                    }
+                },
+                onRetry = { vm.searchSubtitles(item, state.vod.playingSeason, state.vod.playingEpisode) },
+                onClose = { subDownloadOpen = false },
+            )
+        }
     }
 }
 

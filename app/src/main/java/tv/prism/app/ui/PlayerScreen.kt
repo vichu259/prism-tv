@@ -50,6 +50,8 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import tv.prism.app.player.PlayState
+import tv.prism.app.player.SubtitleAppearance
+import tv.prism.app.player.SubtitleStyle
 
 @Composable
 fun PlayerScreen(vm: AppViewModel, state: UiState) {
@@ -62,6 +64,7 @@ fun PlayerScreen(vm: AppViewModel, state: UiState) {
     var infoVisible by remember { mutableStateOf(true) }
     var panelOpen by remember { mutableStateOf(false) }
     val subtitleTracks by vm.player.textTracks.collectAsState()
+    val subtitleAppearance by vm.player.subtitleAppearance.collectAsState()
 
     BackHandler { vm.closePlayer() }
     // Back to the video (and its keys) whenever the subtitle panel closes.
@@ -101,7 +104,7 @@ fun PlayerScreen(vm: AppViewModel, state: UiState) {
                 true
             },
     ) {
-        VideoSurface(vm.player.player, Modifier.fillMaxSize())
+        VideoSurface(vm.player.player, Modifier.fillMaxSize(), subtitleAppearance = subtitleAppearance)
 
         val err = resolveError ?: playerError
         if (err != null) {
@@ -167,27 +170,57 @@ private fun InfoBar(state: UiState, subtitleTracks: List<tv.prism.app.player.Tra
 /** Attaches a PlayerView to the shared player; detaching only clears this view's own surface. */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoSurface(player: Player, modifier: Modifier = Modifier, showSubtitles: Boolean = true) {
+fun VideoSurface(
+    player: Player,
+    modifier: Modifier = Modifier,
+    showSubtitles: Boolean = true,
+    subtitleAppearance: SubtitleAppearance = SubtitleAppearance(),
+) {
     AndroidView(
         factory = { ctx ->
             // Inflated from XML: the surface type (TextureView, see player_view.xml) can't be set in code.
             (android.view.LayoutInflater.from(ctx).inflate(tv.prism.app.R.layout.player_view, null) as PlayerView).apply {
-                // TV-readable subtitles: white on a translucent black box, a little larger than default.
-                subtitleView?.apply {
-                    visibility = if (showSubtitles) android.view.View.VISIBLE else android.view.View.GONE
-                    setStyle(
-                        androidx.media3.ui.CaptionStyleCompat(
-                            android.graphics.Color.WHITE, 0xB3000000.toInt(), android.graphics.Color.TRANSPARENT,
-                            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE, android.graphics.Color.BLACK, null,
-                        ),
-                    )
-                    setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.15f)
-                    setBottomPaddingFraction(0.06f)
-                }
+                subtitleView?.applySubtitleAppearance(showSubtitles, subtitleAppearance)
                 this.player = player
             }
+        },
+        update = { view ->
+            view.subtitleView?.applySubtitleAppearance(showSubtitles, subtitleAppearance)
         },
         onRelease = { it.player = null },
         modifier = modifier,
     )
+}
+
+@OptIn(UnstableApi::class)
+private fun androidx.media3.ui.SubtitleView.applySubtitleAppearance(
+    showSubtitles: Boolean,
+    appearance: SubtitleAppearance,
+) {
+    visibility = if (showSubtitles) android.view.View.VISIBLE else android.view.View.GONE
+    val caption = when (appearance.style) {
+        SubtitleStyle.Boxed -> androidx.media3.ui.CaptionStyleCompat(
+            android.graphics.Color.WHITE, 0xB3000000.toInt(), android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE, android.graphics.Color.BLACK, null,
+        )
+        SubtitleStyle.Outline -> androidx.media3.ui.CaptionStyleCompat(
+            android.graphics.Color.WHITE, android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, android.graphics.Color.BLACK, null,
+        )
+        SubtitleStyle.Yellow -> androidx.media3.ui.CaptionStyleCompat(
+            0xFFFFE066.toInt(), android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, android.graphics.Color.BLACK, null,
+        )
+        SubtitleStyle.Shadow -> androidx.media3.ui.CaptionStyleCompat(
+            android.graphics.Color.WHITE, android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, android.graphics.Color.BLACK, null,
+        )
+        SubtitleStyle.HighContrast -> androidx.media3.ui.CaptionStyleCompat(
+            0xFFFFEB3B.toInt(), 0xEE000000.toInt(), android.graphics.Color.TRANSPARENT,
+            androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE, android.graphics.Color.BLACK, null,
+        )
+    }
+    setStyle(caption)
+    setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * appearance.size.scale)
+    setBottomPaddingFraction(0.06f)
 }

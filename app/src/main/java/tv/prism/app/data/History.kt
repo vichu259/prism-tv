@@ -51,7 +51,7 @@ data class HistoryEntry(
 
 /** Most-recent-first list with a cap; pure so it can be unit-tested. */
 object HistoryList {
-    const val MAX = 40
+    const val MAX = 15
 
     fun upsert(list: List<HistoryEntry>, entry: HistoryEntry): List<HistoryEntry> =
         (listOf(entry) + list.filterNot { it.key == entry.key }).take(MAX)

@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -34,6 +35,26 @@ data class TrackOption(
 
 enum class PlayState { Idle, Loading, Playing, Error }
 
+enum class SubtitleSize(val label: String, val scale: Float) {
+    Small("Small", 0.85f),
+    Normal("Normal", 1.15f),
+    Large("Large", 1.45f),
+    ExtraLarge("Extra Large", 1.80f),
+}
+
+enum class SubtitleStyle(val label: String) {
+    Boxed("White on dark box"),
+    Outline("White · black outline"),
+    Yellow("Yellow · shadow"),
+    Shadow("White · shadow"),
+    HighContrast("Yellow on black box"),
+}
+
+data class SubtitleAppearance(
+    val size: SubtitleSize = SubtitleSize.Normal,
+    val style: SubtitleStyle = SubtitleStyle.Boxed,
+)
+
 /**
  * One ExoPlayer for the whole app. Preview and fullscreen attach their PlayerView to it, so
  * going fullscreen is instant and never re-buffers.
@@ -54,7 +75,7 @@ class PlayerManager(context: Context) {
                 .setBufferDurationsMs(8_000, 30_000, 1_000, 2_000)
                 .build(),
         )
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, dataSource)))
         .build()
         .apply {
             videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
@@ -72,6 +93,28 @@ class PlayerManager(context: Context) {
     val textTracks: StateFlow<List<TrackOption>> = _textTracks.asStateFlow()
     private val _audioTracks = MutableStateFlow<List<TrackOption>>(emptyList())
     val audioTracks: StateFlow<List<TrackOption>> = _audioTracks.asStateFlow()
+
+    private val _subtitleAppearance = MutableStateFlow(
+        SubtitleAppearance(
+            size = SubtitleSize.entries.firstOrNull { it.name == prefs.getString("sub_size", null) } ?: SubtitleSize.Normal,
+            style = SubtitleStyle.entries.firstOrNull { it.name == prefs.getString("sub_style", null) } ?: SubtitleStyle.Boxed,
+        ),
+    )
+    val subtitleAppearance: StateFlow<SubtitleAppearance> = _subtitleAppearance.asStateFlow()
+
+    fun cycleSubtitleSize() {
+        val sizes = SubtitleSize.entries
+        val next = sizes[(sizes.indexOf(_subtitleAppearance.value.size) + 1) % sizes.size]
+        prefs.edit().putString("sub_size", next.name).apply()
+        _subtitleAppearance.value = _subtitleAppearance.value.copy(size = next)
+    }
+
+    fun cycleSubtitleStyle() {
+        val styles = SubtitleStyle.entries
+        val next = styles[(styles.indexOf(_subtitleAppearance.value.style) + 1) % styles.size]
+        prefs.edit().putString("sub_style", next.name).apply()
+        _subtitleAppearance.value = _subtitleAppearance.value.copy(style = next)
+    }
 
     /** Remembered across streams: subtitles on/off and the language last picked. */
     private var subtitlesOn: Boolean
@@ -116,7 +159,25 @@ class PlayerManager(context: Context) {
         player.playWhenReady = !player.playWhenReady
     }
 
-    private fun start(url: String, stream: Stream, startMs: Long = 0) {
+    /** Remember to turn subtitles on for the next stream (e.g. after downloading from movie details). */
+    fun preferSubtitles(language: String?) {
+        subtitlesOn = true
+        language?.let { subtitleLanguage = it }
+    }
+
+    /** Attach a downloaded subtitle file to the currently playing stream without losing position. */
+    fun attachSubtitle(file: SubtitleFile) {
+        val stream = current ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        val updated = stream.copy(subtitles = stream.subtitles.filterNot { it.url == file.url } + file)
+        current = updated
+        subtitlesOn = true
+        file.language?.let { subtitleLanguage = it }
+        start(updated.url, updated, startMs = pos, autoPlay = wasPlaying)
+    }
+
+    private fun start(url: String, stream: Stream, startMs: Long = 0, autoPlay: Boolean = true) {
         _error.value = null
         _state.value = PlayState.Loading
         dataSource.setDefaultRequestProperties(stream.headers)
@@ -140,7 +201,7 @@ class PlayerManager(context: Context) {
             .build()
         if (startMs > 0) player.setMediaItem(item, startMs) else player.setMediaItem(item)
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = autoPlay
     }
 
     /** Turn subtitles off ([option] null) or show a specific track; remembered for later streams. */
