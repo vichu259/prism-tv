@@ -122,12 +122,111 @@ private fun Header(vm: AppViewModel, state: UiState, floating: Boolean = false) 
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
+            val context = androidx.compose.ui.platform.LocalContext.current
             Clock()
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(16.dp))
+            IncognitoButton(active = state.incognito) {
+                val on = vm.toggleIncognito()
+                val msg = if (on) "Incognito ON — watch history paused" else "Incognito OFF — watch history resumed"
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+            Spacer(Modifier.width(8.dp))
             HeaderIconButton(Icons.Default.Refresh, "Reload channels", vm::reload)
             Spacer(Modifier.width(8.dp))
             HeaderIconButton(Icons.Default.Settings, "Sources", vm::showSetup)
         }
+    }
+}
+
+@Composable
+private fun IncognitoButton(active: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.tv.material3.Surface(
+        onClick = onClick,
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        border = androidx.tv.material3.ClickableSurfaceDefaults.border(
+            border = androidx.tv.material3.Border(
+                BorderStroke(1.dp, if (active) Palette.AccentWarm else Palette.Hairline),
+                shape = RoundedCornerShape(50),
+            ),
+            focusedBorder = androidx.tv.material3.Border(BorderStroke(2.dp, Palette.Text), shape = RoundedCornerShape(50)),
+        ),
+        colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
+            containerColor = if (active) Palette.AccentWarm.copy(alpha = 0.28f) else Palette.Panel,
+            focusedContainerColor = if (active) Palette.AccentWarm else Palette.PanelHi,
+            contentColor = if (active) Palette.Text else Palette.Muted,
+            focusedContentColor = Palette.Text,
+        ),
+        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = if (active) {
+                Modifier.height(40.dp).padding(horizontal = 14.dp)
+            } else {
+                Modifier.size(40.dp)
+            },
+        ) {
+            IncognitoIcon(
+                color = if (active || focused) Palette.Text else Palette.Muted,
+                modifier = Modifier.size(18.dp),
+            )
+            if (active) {
+                Spacer(Modifier.width(7.dp))
+                Text("Incognito", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Crisp vector incognito hat + glasses glyph. */
+@Composable
+private fun IncognitoIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.09f
+        // Hat crown (trapezoid)
+        val hat = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.24f, h * 0.44f)
+            lineTo(w * 0.33f, h * 0.14f)
+            lineTo(w * 0.67f, h * 0.14f)
+            lineTo(w * 0.76f, h * 0.44f)
+            close()
+        }
+        drawPath(hat, color = color)
+        // Hat brim
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.48f),
+            end = androidx.compose.ui.geometry.Offset(w * 0.92f, h * 0.48f),
+            strokeWidth = stroke,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+        )
+        // Left & right glasses
+        val r = w * 0.14f
+        val gy = h * 0.72f
+        drawCircle(
+            color = color,
+            radius = r,
+            center = androidx.compose.ui.geometry.Offset(w * 0.31f, gy),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
+        )
+        drawCircle(
+            color = color,
+            radius = r,
+            center = androidx.compose.ui.geometry.Offset(w * 0.69f, gy),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
+        )
+        // Glasses bridge
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(w * 0.45f, gy),
+            end = androidx.compose.ui.geometry.Offset(w * 0.55f, gy),
+            strokeWidth = stroke,
+        )
     }
 }
 

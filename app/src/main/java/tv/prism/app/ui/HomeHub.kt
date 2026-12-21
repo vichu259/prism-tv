@@ -64,20 +64,44 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
     val firstFocus = remember { FocusRequester() }
     val history = state.history.filter { it.vod != null || vm.channelFor(it) != null }
     val continueRow = history.filter { it.inProgress }
+    val seenRow = history.filter { it.vod != null && !it.inProgress }
     val favoriteTitles = state.vodFavorites
     val favorites = state.lineup.channels.filter { it.id in state.favorites }
 
-    var focusedEntry by remember(continueRow.firstOrNull()?.key, favoriteTitles.firstOrNull()?.key) {
-        mutableStateOf(continueRow.firstOrNull() ?: favoriteTitles.firstOrNull())
+    var actionEntry by remember { mutableStateOf<HistoryEntry?>(null) }
+    var confirmClearAll by remember { mutableStateOf(false) }
+
+    var focusedEntry by remember(continueRow.firstOrNull()?.key, seenRow.firstOrNull()?.key, favoriteTitles.firstOrNull()?.key) {
+        mutableStateOf(continueRow.firstOrNull() ?: seenRow.firstOrNull() ?: favoriteTitles.firstOrNull())
     }
     var focusedChannel by remember(favorites.firstOrNull()?.id) {
-        mutableStateOf(if (continueRow.isEmpty() && favoriteTitles.isEmpty()) favorites.firstOrNull() else null)
+        mutableStateOf(if (continueRow.isEmpty() && seenRow.isEmpty() && favoriteTitles.isEmpty()) favorites.firstOrNull() else null)
     }
     val onEntry: (HistoryEntry) -> Unit = { focusedEntry = it; focusedChannel = null }
     val onChannel: (Channel) -> Unit = { focusedChannel = it; focusedEntry = null }
+    val canClearHistory = history.isNotEmpty()
 
     val rows = buildList<@Composable () -> Unit> {
-        if (continueRow.isNotEmpty()) add { NetflixPosterRow("Continue Watching", continueRow, vm, onEntry) }
+        if (continueRow.isNotEmpty()) add {
+            NetflixPosterRow(
+                title = "Continue Watching",
+                entries = continueRow,
+                vm = vm,
+                onFocus = onEntry,
+                onLongClick = { actionEntry = it },
+                headerAction = if (canClearHistory) ("Clear all" to { confirmClearAll = true }) else null,
+            )
+        }
+        if (seenRow.isNotEmpty()) add {
+            NetflixPosterRow(
+                title = "Recently Watched",
+                entries = seenRow,
+                vm = vm,
+                onFocus = onEntry,
+                onLongClick = { actionEntry = it },
+                headerAction = if (continueRow.isEmpty() && canClearHistory) ("Clear all" to { confirmClearAll = true }) else null,
+            )
+        }
         if (favoriteTitles.isNotEmpty()) add { NetflixPosterRow("My List", favoriteTitles, vm, onEntry, onClick = vm::openFromHistory) }
         if (favorites.isNotEmpty()) add { NetflixChannelRow("Favorite Channels", favorites, state, vm, onChannel) }
     }
@@ -143,6 +167,24 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
                     }
                 }
             }
+        }
+
+        actionEntry?.let { entry ->
+            HistoryActionOverlay(
+                entry = entry,
+                onPlay = { actionEntry = null; vm.playFromHistory(entry) },
+                onDetails = { actionEntry = null; vm.openFromHistory(entry) },
+                onRemove = { actionEntry = null; vm.removeFromHistory(entry) },
+                onDismiss = { actionEntry = null },
+            )
+        }
+
+        if (confirmClearAll) {
+            ConfirmClearHistoryOverlay(
+                count = history.size,
+                onConfirm = { confirmClearAll = false; vm.clearHistory() },
+                onDismiss = { confirmClearAll = false },
+            )
         }
     }
 }
@@ -211,7 +253,7 @@ private fun NetflixHeroDetails(state: UiState, entry: HistoryEntry?, ch: Channel
                     ProgressLine(entry.progress, Modifier.width(260.dp), color = Palette.Accent)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("OK  Play    ·    Hold OK  More info", color = Palette.Muted, fontSize = 12.sp)
+                Text("OK  Play    ·    Hold OK  Options / Remove", color = Palette.Muted, fontSize = 12.sp)
             }
             ch != null -> {
                 val now = state.epg[ch.id]?.firstOrNull { it.startMs <= System.currentTimeMillis() }
@@ -293,34 +335,187 @@ private fun NetflixPosterRow(
     vm: AppViewModel,
     onFocus: (HistoryEntry) -> Unit,
     onClick: (HistoryEntry) -> Unit = vm::playFromHistory,
+    onLongClick: (HistoryEntry) -> Unit = vm::openFromHistory,
+    headerAction: Pair<String, () -> Unit>? = null,
 ) {
     val first = LocalFirstFocus.current
     Column {
-        SectionTitle(title, Modifier.padding(start = 48.dp, bottom = 2.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 2.dp),
+        ) {
+            SectionTitle(title)
+            if (headerAction != null) {
+                Spacer(Modifier.width(16.dp))
+                ClearHistoryPill(headerAction.first, headerAction.second)
+            }
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 8.dp, bottom = 8.dp),
         ) {
             itemsIndexed(entries, key = { _, e -> e.key }) { i, e ->
-                NetflixPosterCard(e, vm, onFocus, onClick, if (i == 0 && first != null) Modifier.focusRequester(first) else Modifier)
+                NetflixPosterCard(e, onFocus, onClick, onLongClick, if (i == 0 && first != null) Modifier.focusRequester(first) else Modifier)
             }
         }
     }
 }
 
-/** Authentic Netflix TV poster card: sharp 4dp corners, zero text underneath (hero shows details), red bottom progress bar, crisp white focus ring. */
+@Composable
+private fun ClearHistoryPill(label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, Palette.Hairline), shape = RoundedCornerShape(50)),
+            focusedBorder = Border(BorderStroke(2.dp, Palette.Error), shape = RoundedCornerShape(50)),
+        ),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Palette.Panel,
+            focusedContainerColor = Palette.Error,
+            contentColor = Palette.Muted,
+            focusedContentColor = Color.White,
+        ),
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
+private fun HistoryActionOverlay(
+    entry: HistoryEntry,
+    onPlay: () -> Unit,
+    onDetails: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val startFocus = remember { FocusRequester() }
+    androidx.activity.compose.BackHandler { onDismiss() }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { startFocus.requestFocus() }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(380.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Palette.Panel)
+                .border(1.dp, Palette.Hairline, RoundedCornerShape(16.dp))
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                entry.vod?.displayName ?: "History item",
+                color = Palette.Text,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text("Choose an action", color = Palette.Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onPlay,
+                modifier = Modifier.fillMaxWidth().focusRequester(startFocus),
+            ) { Text(if (entry.inProgress) "▶  Resume" else "▶  Play again") }
+            OutlinedButton(
+                onClick = onDetails,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("More info & episodes") }
+            Button(
+                onClick = onRemove,
+                colors = androidx.tv.material3.ButtonDefaults.colors(
+                    containerColor = Palette.Error.copy(alpha = 0.25f),
+                    focusedContainerColor = Palette.Error,
+                    contentColor = Palette.Text,
+                    focusedContentColor = Color.White,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("✕  Remove from history") }
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Cancel") }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmClearHistoryOverlay(
+    count: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cancelFocus = remember { FocusRequester() }
+    androidx.activity.compose.BackHandler { onDismiss() }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { cancelFocus.requestFocus() }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(400.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Palette.Panel)
+                .border(1.dp, Palette.Hairline, RoundedCornerShape(16.dp))
+                .padding(26.dp),
+        ) {
+            Text("Clear all watch history?", color = Palette.Text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "This removes all $count watched item${if (count == 1) "" else "s"} and saved resume positions for this source.",
+                color = Palette.Muted,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f).focusRequester(cancelFocus),
+                ) { Text("Cancel") }
+                Button(
+                    onClick = onConfirm,
+                    colors = androidx.tv.material3.ButtonDefaults.colors(
+                        containerColor = Palette.Error.copy(alpha = 0.30f),
+                        focusedContainerColor = Palette.Error,
+                        contentColor = Palette.Text,
+                        focusedContentColor = Color.White,
+                    ),
+                    modifier = Modifier.weight(1f),
+                ) { Text("Clear all") }
+            }
+        }
+    }
+}
+
+/** Authentic Netflix TV poster card: sharp 4dp corners, zero text underneath (hero shows details), cyan bottom progress bar, crisp white focus ring. */
 @Composable
 private fun NetflixPosterCard(
     e: HistoryEntry,
-    vm: AppViewModel,
     onFocus: (HistoryEntry) -> Unit,
     onClick: (HistoryEntry) -> Unit,
+    onLongClick: (HistoryEntry) -> Unit,
     modifier: Modifier,
 ) {
     val item = e.vod ?: return
     Surface(
         onClick = { onClick(e) },
-        onLongClick = { vm.openFromHistory(e) },
+        onLongClick = { onLongClick(e) },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(4.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f),
         border = ClickableSurfaceDefaults.border(

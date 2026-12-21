@@ -69,6 +69,18 @@ class SourceStore(context: Context) {
         prefs.edit().putString("history_$sourceId", HistoryList.encode(list)).apply()
     }
 
+    /** Wipe all watch history, resume positions, and last-episode markers for a source. */
+    fun clearAllHistory(sourceId: String) {
+        val posPrefix = "pos_${sourceId}_"
+        val epPrefix = "lastep_${sourceId}_"
+        prefs.edit().apply {
+            remove("history_$sourceId")
+            prefs.all.keys.forEach { k ->
+                if (k.startsWith(posPrefix) || k.startsWith(epPrefix)) remove(k)
+            }
+        }.apply()
+    }
+
     /** Favorite movies/shows, stored as history-style entries (title snapshot + kind). */
     fun vodFavorites(sourceId: String): List<HistoryEntry> = HistoryList.decode(prefs.getString("vodfav_$sourceId", null))
 
@@ -84,6 +96,11 @@ class SourceStore(context: Context) {
     var liveGridMode: Boolean
         get() = prefs.getBoolean("live_grid", false)
         set(v) = prefs.edit().putBoolean("live_grid", v).apply()
+
+    /** When true, Prism records no watch history, resume positions, or last channel/episode. */
+    var incognito: Boolean
+        get() = prefs.getBoolean("incognito", false)
+        set(v) = prefs.edit().putBoolean("incognito", v).apply()
 
     private fun favKey(id: String) = "fav_$id"
     private fun lastKey(id: String) = "last_$id"

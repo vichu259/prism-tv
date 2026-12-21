@@ -115,6 +115,8 @@ data class UiState(
     /** Video Club as a list instead of a poster grid; Live TV as a channel grid instead of a list. */
     val vodListMode: Boolean = false,
     val liveGridMode: Boolean = false,
+    /** Private session: nothing is saved to watch history or resume positions. */
+    val incognito: Boolean = false,
     /** Favorite movies/shows ("My list"). */
     val vodFavorites: List<HistoryEntry> = emptyList(),
     val hasVod: Boolean = false,
@@ -157,7 +159,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(
                 sources = sources, active = active, screen = if (active == null) Screen.Setup else Screen.Home,
-                vodListMode = store.vodListMode, liveGridMode = store.liveGridMode,
+                vodListMode = store.vodListMode, liveGridMode = store.liveGridMode, incognito = store.incognito,
             )
         }
         active?.let(::loadSource)
@@ -363,9 +365,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player.resetPlaybackSpeed()
         _ui.update { it.copy(playing = channel) }
         // Only fullscreen viewing counts as "watched"; browsing previews doesn't.
-        if (_ui.value.screen == Screen.Player) recordHistory(HistoryEntry(HistoryEntry.liveKey(channel.id), System.currentTimeMillis(), channelId = channel.id))
+        if (_ui.value.screen == Screen.Player && !_ui.value.incognito) {
+            recordHistory(HistoryEntry(HistoryEntry.liveKey(channel.id), System.currentTimeMillis(), channelId = channel.id))
+        }
         playError.value = null
-        _ui.value.active?.let { store.setLastChannel(it.id, channel.id) }
+        if (!_ui.value.incognito) _ui.value.active?.let { store.setLastChannel(it.id, channel.id) }
         runCatching { p.resolve(channel) }
             .onSuccess {
                 if (_ui.value.playing?.id != channel.id) return@onSuccess
@@ -431,7 +435,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(vodFavorites = list) }
     }
 
+    fun toggleIncognito(): Boolean {
+        val next = !_ui.value.incognito
+        store.incognito = next
+        _ui.update { it.copy(incognito = next) }
+        return next
+    }
+
     private fun recordHistory(entry: HistoryEntry) {
+        if (_ui.value.incognito) return
         val source = _ui.value.active ?: return
         val list = HistoryList.upsert(_ui.value.history, entry)
         store.setHistory(source.id, list)
@@ -442,7 +454,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val source = _ui.value.active ?: return
         val list = _ui.value.history.filterNot { it.key == entry.key }
         store.setHistory(source.id, list)
+        entry.vod?.let { vod ->
+            store.setResumePosition(source.id, resumeKey(vod, entry.episode), 0)
+        }
         _ui.update { it.copy(history = list) }
+    }
+
+    fun clearHistory() {
+        val source = _ui.value.active ?: return
+        store.clearAllHistory(source.id)
+        _ui.update { it.copy(history = emptyList()) }
     }
 
     fun channelFor(entry: HistoryEntry): Channel? = entry.channelId?.let { id -> _ui.value.lineup.channels.firstOrNull { it.id == id } }
@@ -627,10 +648,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = provider ?: return
         val start = if (fromStart) 0 else resumeMs(item, episode)
         val source = _ui.value.active
-        if (source != null && season != null && episode != null) store.setLastEpisode(source.id, item.id, season.id, episode.id)
+        if (!_ui.value.incognito && source != null && season != null && episode != null) {
+            store.setLastEpisode(source.id, item.id, season.id, episode.id)
+        }
         updateVod { it.copy(playing = item, playingSeason = season, playingEpisode = episode, playingEpisodes = episodes) }
         val previous = _ui.value.history.firstOrNull { it.key == HistoryEntry.vodKey(item.id) }
-        recordHistory(
+        if (!_ui.value.incognito) recordHistory(
             HistoryEntry(
                 HistoryEntry.vodKey(item.id), System.currentTimeMillis(), item, season, episode, start,
                 // Same episode/movie as before: keep its known duration so the progress bar stays right.
@@ -832,6 +855,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Remember where the viewer stopped; near the end counts as finished. */
     fun saveVodPosition() {
+        if (_ui.value.incognito) return
         val source = _ui.value.active ?: return
         val v = _ui.value.vod
         val item = v.playing ?: return

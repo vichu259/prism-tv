@@ -12,8 +12,8 @@ android {
         applicationId = "tv.prism.app"
         minSdk = 23
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.4.0"
+        versionCode = 9
+        versionName = "0.4.1"
     }
 
     buildTypes {
