@@ -125,12 +125,13 @@ private fun Header(vm: AppViewModel, state: UiState, floating: Boolean = false) 
             val context = androidx.compose.ui.platform.LocalContext.current
             Clock()
             Spacer(Modifier.width(16.dp))
-            IncognitoButton(active = state.incognito) {
-                val on = vm.toggleIncognito()
-                val msg = if (on) "Incognito ON — watch history paused" else "Incognito OFF — watch history resumed"
-                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            if (state.incognito) {
+                IncognitoButton(active = true) {
+                    vm.toggleIncognito()
+                    android.widget.Toast.makeText(context, "Incognito OFF — watch history resumed", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
             HeaderIconButton(Icons.Default.Refresh, "Reload channels", vm::reload)
             Spacer(Modifier.width(8.dp))
             HeaderIconButton(Icons.Default.Settings, "Sources", vm::showSetup)
@@ -144,46 +145,34 @@ private fun IncognitoButton(active: Boolean, onClick: () -> Unit) {
     androidx.tv.material3.Surface(
         onClick = onClick,
         shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
         border = androidx.tv.material3.ClickableSurfaceDefaults.border(
             border = androidx.tv.material3.Border(
-                BorderStroke(1.dp, if (active) Palette.AccentWarm else Palette.Hairline),
+                BorderStroke(if (active) 2.dp else 1.dp, if (active) Palette.AccentWarm else Palette.Hairline),
                 shape = RoundedCornerShape(50),
             ),
             focusedBorder = androidx.tv.material3.Border(BorderStroke(2.dp, Palette.Text), shape = RoundedCornerShape(50)),
         ),
         colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
-            containerColor = if (active) Palette.AccentWarm.copy(alpha = 0.28f) else Palette.Panel,
+            containerColor = if (active) Palette.AccentWarm else Palette.Panel,
             focusedContainerColor = if (active) Palette.AccentWarm else Palette.PanelHi,
             contentColor = if (active) Palette.Text else Palette.Muted,
             focusedContentColor = Palette.Text,
         ),
         modifier = Modifier.onFocusChanged { focused = it.isFocused },
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = if (active) {
-                Modifier.height(40.dp).padding(horizontal = 14.dp)
-            } else {
-                Modifier.size(40.dp)
-            },
-        ) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             IncognitoIcon(
                 color = if (active || focused) Palette.Text else Palette.Muted,
                 modifier = Modifier.size(18.dp),
             )
-            if (active) {
-                Spacer(Modifier.width(7.dp))
-                Text("Incognito", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
         }
     }
 }
 
 /** Crisp vector incognito hat + glasses glyph. */
 @Composable
-private fun IncognitoIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun IncognitoIcon(color: Color, modifier: Modifier = Modifier) {
     androidx.compose.foundation.Canvas(modifier) {
         val w = size.width
         val h = size.height

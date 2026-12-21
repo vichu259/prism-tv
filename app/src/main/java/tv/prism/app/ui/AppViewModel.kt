@@ -147,6 +147,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val seasonSubtitles: StateFlow<SeasonSubtitleState> = _seasonSubtitles.asStateFlow()
     private var seasonSubJob: Job? = null
 
+    private val providers = HashMap<String, Provider>()
     private var provider: Provider? = null
     private var previewJob: Job? = null
     private var numberJob: Job? = null
@@ -169,11 +170,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addSource(source: Source) {
         store.saveSource(source)
+        providers.remove(source.id)
         _ui.update { it.copy(sources = store.sources(), active = source, screen = Screen.Home) }
         loadSource(source)
     }
 
     fun switchSource(source: Source) {
+        if (source.id == _ui.value.active?.id && _ui.value.lineup.channels.isNotEmpty() && _ui.value.loadError == null) {
+            _ui.update { it.copy(screen = Screen.Home) }
+            return
+        }
         store.activeSourceId = source.id
         _ui.update { it.copy(active = source, screen = Screen.Home) }
         loadSource(source)
@@ -181,6 +187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeSource(source: Source) {
         store.removeSource(source.id)
+        providers.remove(source.id)
         val next = store.activeSource()
         _ui.update { it.copy(sources = store.sources(), active = next) }
         if (next == null) {
@@ -196,7 +203,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSource(source: Source, force: Boolean = false) {
         player.stop()
-        provider = Provider.of(source)
+        if (force) providers.remove(source.id)
+        provider = providers.getOrPut(source.id) { Provider.of(source) }
         epgFetchedAt.clear()
         _ui.update {
             it.copy(
@@ -292,17 +300,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(channels = if (q.isEmpty()) base else base.filter { it.name.contains(q, ignoreCase = true) })
     }
 
-    /** Focus moves preview after a short pause, so scrolling fast doesn't hammer the server. */
+    /** Focus moves preview & EPG after a short pause, so scrolling fast doesn't trip portal rate limits (429). */
     fun focus(channel: Channel) {
         _ui.update { it.copy(focused = channel) }
-        loadEpg(channel)
         previewJob?.cancel()
-        if (_ui.value.playing?.id == channel.id) return
         // Previews only belong on Live TV; elsewhere (Home on startup, say) just remember the channel.
         if (_ui.value.section != Section.Live || _ui.value.screen != Screen.Home) return
         previewJob = viewModelScope.launch {
             delay(PREVIEW_DELAY_MS)
-            tune(channel)
+            loadEpg(channel)
+            if (_ui.value.playing?.id != channel.id) tune(channel)
         }
     }
 
@@ -391,16 +398,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
     }
 
+    private var epgBackoffUntilMs = 0L
+
     private fun loadEpg(channel: Channel) {
         val now = System.currentTimeMillis()
+        if (now < epgBackoffUntilMs) return
         val cached = _ui.value.epg[channel.id]
         val stale = cached == null || cached.firstOrNull()?.let { now > it.endMs } == true
         if (!stale && now - (epgFetchedAt[channel.id] ?: 0) < 10 * 60_000) return
         epgFetchedAt[channel.id] = now
         val p = provider ?: return
         viewModelScope.launch {
-            val list = runCatching { p.nowNext(channel) }.getOrDefault(emptyList())
-                .filter { it.endMs > now }
+            val result = runCatching { p.nowNext(channel) }
+            if (result.exceptionOrNull() is tv.prism.app.data.RateLimited) {
+                epgBackoffUntilMs = System.currentTimeMillis() + 120_000L
+                return@launch
+            }
+            val list = result.getOrDefault(emptyList()).filter { it.endMs > now }
             _ui.update { state ->
                 val updated = LinkedHashMap(state.epg).apply {
                     remove(channel.id)

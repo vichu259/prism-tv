@@ -127,11 +127,14 @@ class StalkerProvider(private val source: Source.Stalker, private val http: OkHt
 
     override suspend fun resolve(channel: Channel): Stream {
         val direct = StalkerEndpoints.stripCmd(channel.ref)
-        val linked = runCatching {
+        val linkResult = runCatching {
             val js = call(mapOf("type" to "itv", "action" to "create_link", "cmd" to channel.ref, "forced_storage" to "undefined", "disable_ad" to "0"))
             StalkerEndpoints.stripCmd((js as? JSONObject)?.optString("cmd").orEmpty())
-        }.getOrNull()?.takeIf { it.startsWith("http") || it.startsWith("rtmp") || it.startsWith("udp") }
-        val url = linked ?: direct.takeIf { it.isNotBlank() } ?: throw IOException("Portal returned no stream for ${channel.name}")
+        }
+        linkResult.exceptionOrNull()?.let { if (it is RateLimited) throw it }
+        val linked = linkResult.getOrNull()?.takeIf { it.startsWith("http") || it.startsWith("rtmp") || it.startsWith("udp") }
+        val usableDirect = direct.takeIf { it.isNotBlank() && !it.contains("://localhost", ignoreCase = true) && !it.contains("://127.0.0.1") }
+        val url = linked ?: usableDirect ?: throw (linkResult.exceptionOrNull() ?: IOException("Portal returned no stream for ${channel.name}"))
         return Stream(url, headers = mapOf("User-Agent" to profile.userAgent))
     }
 

@@ -34,10 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -387,6 +390,7 @@ private fun ClearHistoryPill(label: String, onClick: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun HistoryActionOverlay(
     entry: HistoryEntry,
@@ -395,14 +399,34 @@ private fun HistoryActionOverlay(
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val startFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    val detailsFocus = remember { FocusRequester() }
+    val removeFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    // Swallow the trailing OK KeyUp from the Hold-OK gesture that opened this menu so releasing
+    // OK doesn't immediately click the focused button.
+    var ready by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler { onDismiss() }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
-        runCatching { startFocus.requestFocus() }
+        runCatching { playFocus.requestFocus() }
+        kotlinx.coroutines.delay(450)
+        ready = true
     }
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .onPreviewKeyEvent { e ->
+                val code = e.nativeKeyEvent.keyCode
+                val isOk = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER
+                if (!ready && isOk) {
+                    if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyUp) ready = true
+                    true
+                } else {
+                    false
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -425,31 +449,64 @@ private fun HistoryActionOverlay(
             Text("Choose an action", color = Palette.Muted, fontSize = 13.sp)
             Spacer(Modifier.height(4.dp))
             Button(
-                onClick = onPlay,
-                modifier = Modifier.fillMaxWidth().focusRequester(startFocus),
+                onClick = { if (ready) onPlay() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(playFocus)
+                    .focusProperties {
+                        up = playFocus
+                        down = detailsFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    },
             ) { Text(if (entry.inProgress) "▶  Resume" else "▶  Play again") }
             OutlinedButton(
-                onClick = onDetails,
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { if (ready) onDetails() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(detailsFocus)
+                    .focusProperties {
+                        up = playFocus
+                        down = removeFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    },
             ) { Text("More info & episodes") }
             Button(
-                onClick = onRemove,
+                onClick = { if (ready) onRemove() },
                 colors = androidx.tv.material3.ButtonDefaults.colors(
                     containerColor = Palette.Error.copy(alpha = 0.25f),
                     focusedContainerColor = Palette.Error,
                     contentColor = Palette.Text,
                     focusedContentColor = Color.White,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(removeFocus)
+                    .focusProperties {
+                        up = detailsFocus
+                        down = cancelFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    },
             ) { Text("✕  Remove from history") }
             OutlinedButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { if (ready) onDismiss() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(cancelFocus)
+                    .focusProperties {
+                        up = removeFocus
+                        down = cancelFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    },
             ) { Text("Cancel") }
         }
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun ConfirmClearHistoryOverlay(
     count: Int,
@@ -457,6 +514,7 @@ private fun ConfirmClearHistoryOverlay(
     onDismiss: () -> Unit,
 ) {
     val cancelFocus = remember { FocusRequester() }
+    val confirmFocus = remember { FocusRequester() }
     androidx.activity.compose.BackHandler { onDismiss() }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
@@ -486,7 +544,15 @@ private fun ConfirmClearHistoryOverlay(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f).focusRequester(cancelFocus),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(cancelFocus)
+                        .focusProperties {
+                            left = cancelFocus
+                            right = confirmFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
                 ) { Text("Cancel") }
                 Button(
                     onClick = onConfirm,
@@ -496,7 +562,15 @@ private fun ConfirmClearHistoryOverlay(
                         contentColor = Palette.Text,
                         focusedContentColor = Color.White,
                     ),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(confirmFocus)
+                        .focusProperties {
+                            left = cancelFocus
+                            right = confirmFocus
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                        },
                 ) { Text("Clear all") }
             }
         }
