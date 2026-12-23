@@ -2,9 +2,12 @@
 .gradle/
 .kotlin/
 build/
-app/build/
+**/build/
 *.apk
 *.aab
+*.ipk
+webos/dist/
+webos/node_modules/
 
 # Local machine config (SDK path)
 local.properties

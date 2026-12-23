@@ -1,0 +1,9 @@
+{
+  "id": "tv.prism.app.service",
+  "description": "Prism TV Stalker/Xtream/M3U HTTP & Stream Proxy Service",
+  "services": [
+    {
+      "name": "tv.prism.app.service"
+    }
+  ]
+}

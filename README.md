@@ -1,6 +1,6 @@
 # Prism
 
-**A fast, clean IPTV player for Android TV and Google TV, built as a modern alternative to STB Emu.**
+**A fast, clean IPTV player for Android TV, Google TV, and LG webOS TV — built as a modern alternative to STB Emu.**
 
 Prism connects to the same **Stalker / Ministra portals** that MAG boxes and STB Emu use (portal URL
 plus MAC address). It also supports **Xtream Codes** logins and plain **M3U** playlists. It's built
@@ -138,32 +138,57 @@ Hold OK on a saved source (on the Sources screen) to edit it later.
 
 ---
 
+## Install on LG webOS TV
+
+Download the `.ipk` package (`tv.prism.app_<version>_all.ipk`) from the [**Releases**](../../releases/latest) page.
+
+1. On your LG TV, install **Developer Mode** from the LG Content Store, sign in with a free LG Developer account, and turn **Dev Mode Status** ON (plus **Key Server** ON).
+2. On your computer, install using either:
+   - **[webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop)** (GUI): connect to your TV and click **Install** → pick `tv.prism.app_<version>_all.ipk`.
+   - **LG webOS CLI (`@webos-tools/cli`)**:
+     ```bash
+     ares-install -d <tv-name> tv.prism.app_<version>_all.ipk
+     ```
+3. Prism TV bundles a native Node.js webOS Luna service (`tv.prism.app.service`) inside the `.ipk` so Stalker MAC headers, cross-host redirects, Xtream, M3U, and OpenSubtitles work directly on the TV with no external proxy.
+
+---
+
 ## Build from source
+
+### Android TV / Google TV (`android/`)
 
 Requirements: **JDK 17** and the **Android SDK** (platform 34, build-tools 34). Android Studio
 includes both.
 
 ```bash
-git clone <this-repo-url>
-cd prism
+cd android
 echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # path to your Android SDK
 ./gradlew testDebugUnitTest        # unit tests
-./gradlew assembleRelease          # APK -> app/build/outputs/apk/release/app-release.apk
+./gradlew assembleRelease          # APK -> android/app/build/outputs/apk/release/app-release.apk
 ```
 
-The release build is signed with the local debug key so it can be sideloaded straight away. To
-publish your own builds, add a signing config with your own keystore in `app/build.gradle.kts`.
+### LG webOS TV (`webos/`)
+
+Requirements: **Node.js 18+**.
+
+```bash
+node webos/build-ipk.mjs           # IPK -> webos/dist/tv.prism.app_<version>_all.ipk
+```
 
 ### Project layout
 
 ```
-app/src/main/java/tv/prism/app/
-├── data/            Providers (Stalker, Xtream, M3U), caching, history, category grouping
-├── player/          PlayerManager: the shared Media3 ExoPlayer, buffering, fallbacks
-└── ui/              Compose for TV screens: Home, Live TV, Video Club, players, setup
+prism-tv/
+├── android/                       # Android TV / Google TV (Kotlin, Jetpack Compose, Media3 ExoPlayer)
+│   └── app/src/main/java/tv/prism/app/
+│       ├── data/                  # Providers (Stalker, Xtream, M3U), subtitles, history, caching
+│       ├── player/                # PlayerManager: shared Media3 ExoPlayer, SRT overlay, buffering
+│       └── ui/                    # Compose for TV screens: Home, Live TV, Video Club, Settings
+└── webos/                         # LG webOS TV (HTML/CSS/JS + bundled Node.js Luna Service)
+    ├── app/                       # Pure-black TV UI, Magic Remote nav, player, subtitles, Incognito
+    ├── service/                   # tv.prism.app.service (HTTP header bridge + local stream proxy)
+    └── build-ipk.mjs              # Zero-dependency .ipk packager
 ```
-
-Built with Kotlin, Jetpack Compose for TV, Media3 ExoPlayer, OkHttp and Coil. Minimum Android 6.0 (API 23).
 
 ---
 

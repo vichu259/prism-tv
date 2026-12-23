@@ -1,0 +1,6 @@
+{
+  "name": "tv.prism.app.service",
+  "version": "0.4.1",
+  "main": "prism_service.js",
+  "description": "Prism TV background HTTP and stream-proxy service for LG webOS"
+}
