@@ -1,198 +1,202 @@
-# Prism
+<p align="center">
+  <img src="docs/images/banner.png" alt="Prism TV" width="460" />
+</p>
 
-**A fast, clean IPTV player for Android TV, Google TV, and LG webOS TV — built as a modern alternative to STB Emu.**
+<h1 align="center">Prism TV</h1>
 
-Prism connects to the same **Stalker / Ministra portals** that MAG boxes and STB Emu use (portal URL
-plus MAC address). It also supports **Xtream Codes** logins and plain **M3U** playlists. It's built
-around the TV remote: no mouse-style menus, no ads, and everything opens fast.
+<p align="center">
+  <strong>A fast, pure-black IPTV player for Android TV, Google TV, and LG webOS TV — built as a modern alternative to STB Emu.</strong>
+</p>
 
-> Prism is only a player. It doesn't include or sell any channels or content. Use it with a service
-> you subscribe to, or one that is legally free.
+<p align="center">
+  <a href="https://github.com/vichu259/prism-tv/releases/latest"><strong>⬇ Download Latest Release (APK &amp; LG webOS IPK)</strong></a>
+</p>
 
----
+Prism connects to the same **Stalker / Ministra portals** that MAG boxes and STB Emu use (portal URL + MAC address), plus **Xtream Codes** logins and plain **M3U** playlists. Designed from the ground up for the TV remote: pure pitch-black (`#000000`) OLED-friendly UI, zero ads, instant startup, online subtitles with live sync, and private Incognito Mode.
 
-## Features
-
-### Home
-- **Continue watching:** movies and episodes you haven't finished, with progress bars. OK resumes right away.
-- **Favorites:** movies and shows you've saved, plus your favorite channels.
-- An info area at the top describes whichever card the remote is on: artwork, episode and time left.
-- Built only from what's stored on the TV, so it opens instantly without contacting your provider.
-
-### Live TV
-- Channels **grouped by language** (English, Hindi, Telugu…) and theme (Sports…). Open a language to
-  see its categories, or pick "All English" to see every channel in it at once.
-- **List or card view**, plus search across all channels.
-- **Live preview**: pause on a channel and it starts playing beside the list. OK goes fullscreen instantly, with no re-buffering.
-- **Now / next guide** with progress bars (Stalker and Xtream).
-- Fullscreen: ▲▼ or CH+/CH− change channels, number keys jump to a channel, OK shows the info bar.
-- Favorites (hold OK on a channel). Prism reopens on the last channel you watched.
-
-### Video Club (movies and shows)
-- Categories grouped by language, a poster grid or list view, and search.
-- **Date added** on every title, plus a **NEW** badge on anything added in the last 7 days.
-- Detail pages with description, year, rating and length. For shows: **seasons and episodes**, with a
-  **Continue S4 · E12** button that remembers where you are in each show.
-- Movie player: pause, skip back 10 s or forward 30 s (hold to go faster), next/previous episode, and
-  **resume where you left off**.
-
-### Under the hood
-- One shared video player for previews and fullscreen, so switching never re-buffers.
-- Fast channel start (1 s buffer), an automatic HLS → MPEG-TS fallback, and automatic recovery from network hiccups.
-- The channel list is cached on the TV and refreshed at most every 6 hours, which keeps providers from
-  rate-limiting you (HTTP 429). Press ⟳ to refresh sooner.
-- About 2.5 MB, black theme, light enough for TVs with 1 GB of RAM.
+> Prism is strictly a media player. It does not include, host, or sell any channels or content. Use it only with a service you subscribe to or legally free streams.
 
 ---
 
-## Install on your TV
+## Feature Tour
 
-Prism isn't on the Play Store. You install ("sideload") the APK file yourself. Pick **one** of the
-two methods below.
+### Home Hub — Resume Watching, My List & History Controls
+<p align="center">
+  <img src="docs/images/home-hero.jpg" alt="Prism TV Home Hub" width="100%" />
+</p>
 
-### Method 1: Downloader app (no computer needed)
+- **Full-bleed cinematic hero** with instant metadata, synopsis, episode pill, and cyan progress bar.
+- **Continue Watching & Recently Watched:** press **OK** to resume right where you left off.
+- **Delete individual or all history:** **Hold OK** on any history poster to remove just that title (and reset its resume position), or click **Clear all** next to the row header to wipe all watch history for the active source.
+- **My List & Favorite Channels:** quick-access rails built entirely from local TV storage so Home opens instantaneously.
 
-1. On the TV, install **Downloader** by AFTVnews from the Google Play Store.
-2. Allow it to install apps: **Settings → Apps → Security & restrictions → Unknown sources → turn on
-   Downloader**. On some TVs this is under **Settings → Device Preferences → Security & restrictions**.
-3. Open Downloader and enter the link to the latest APK from this repository's
-   [**Releases**](../../releases/latest) page (`prism-<version>.apk`).
-4. When the download finishes, choose **Install**, then **Open**.
+---
 
-### Method 2: ADB from a computer
+### Live TV — Category Sidebar, Voice Search & Instant Preview
+<p align="center">
+  <img src="docs/images/live-tv.jpg" alt="Prism TV Live TV" width="100%" />
+</p>
 
-1. On the TV: **Settings → Device Preferences → About** (or **System → About**), then press OK on
-   **Build** 7 times to unlock Developer options.
-2. Go back to **Developer options** and turn on **USB debugging**. Also turn on **Network debugging**
-   or **ADB debugging** if your TV has it.
-3. Find the TV's IP address under **Settings → Network & Internet**, then on your computer (with
-   [platform-tools](https://developer.android.com/tools/releases/platform-tools) installed):
+- **Always-visible left category sidebar:** channels automatically grouped by language and theme with collapsible groups and auto-scroll to your active category.
+- **Always-visible category-scoped Search + Voice Search:** search filters strictly within your selected category, with a one-click **microphone button** on Android TV / Google TV.
+- **Live preview & Now/Next EPG:** pause on a channel to preview it beside the list; press **OK** to go fullscreen with zero re-buffering.
+- **Smart rate-limit protection (HTTP 429):** debounced EPG fetches, automatic 2-minute EPG backoff on 429, and cached per-source portal sessions across profile switches.
 
+---
+
+### Video Club — Netflix Poster Grid & Split Cinema Showcase
+<p align="center">
+  <img src="docs/images/video-club.jpg" alt="Prism TV Video Club" width="100%" />
+</p>
+
+- Switch anytime between the **5-column pure-art Poster Grid** and the **Split Cinema Showcase List** (compact poster thumbnails on the left + full-bleed backdrop and synopsis on the right).
+- **Series & Episodes:** full season/episode picker, **Continue S·E** tracking, and a **10-second Up Next** auto-play card at the end of an episode.
+- **Category-scoped search:** search inside a specific language or genre without mixing results from the whole catalog.
+
+---
+
+### Fullscreen Player — Online Subtitles & Live Sync Mode
+<p align="center">
+  <img src="docs/images/player-subtitles.jpg" alt="Prism TV Player and Subtitles" width="100%" />
+</p>
+
+- **One-click Online Subtitles (no API key):** searches **OpenSubtitles v3 + Cinemeta** directly from the player (including **season batch download** for series and **MATCH** badges matched against video FPS/resolution).
+- **Zero-reload SRT overlay:** switch, download, delete, or adjust subtitle **Size**, **Style**, and **Vertical Position** live without restarting the video.
+- **Live Subtitle Sync:** nudge timing by `±0.5s`, snap directly to dialogue lines, or toggle `24 ↔ 25 fps` speed — saved automatically per track.
+- **Pro playback controls:** **Aspect ratio** (`Fit / Zoom / Fill`), **Playback speed** (`0.75×–1.5×`), buffered progress bar, and automatic expired-link refresh.
+
+---
+
+### Settings — Sources, Copy Config & Incognito Mode
+<p align="center">
+  <img src="docs/images/settings-setup.jpg" alt="Prism TV Settings and Sources" width="100%" />
+</p>
+
+- **Tabbed Settings (`Sources` | `Modes`):** clean left navigation rail keeping portal management and viewing modes separate.
+- **Copy / Save as copy:** duplicate an existing Stalker/Xtream source in one click so you can swap just the portal URL or MAC without retyping your serial number or STB model.
+- **Incognito Mode (`Settings → Modes`):** pauses all watch history, resume positions, and last channel/episode recording. When enabled, a compact violet Incognito icon appears in the top header — click it anytime to turn Incognito off and hide the icon.
+
+---
+
+## Step-by-Step Setup Walkthrough
+
+### Part 1 — Install Prism TV on Your TV
+
+<details open>
+<summary><strong>Option A: Android TV / Google TV (Sony, TCL, Nvidia Shield, Chromecast, Onn, Fire TV)</strong></summary>
+
+#### Method 1: Downloader App (No Computer Needed)
+1. Install **Downloader** by AFTVnews from the Google Play Store on your TV.
+2. Enable installing unknown apps for Downloader:
+   - Go to **Settings → Apps → Security & restrictions → Unknown sources** (or **Settings → Privacy → Security & restrictions**) and turn **Downloader** ON.
+3. Open **Downloader** and go to the [**Latest Release**](https://github.com/vichu259/prism-tv/releases/latest) page.
+4. Download **`prism-tv-<version>.apk`**, choose **Install**, then **Open**.
+
+#### Method 2: Wireless ADB from Mac / Windows / Linux
+1. On your TV: **Settings → System → About** → click **Android TV OS build** 7 times to enable Developer options.
+2. Open **Settings → System → Developer options** and turn ON **USB debugging** (or **Wireless debugging** on Android 11+).
+3. From your computer (with [Android platform-tools](https://developer.android.com/tools/releases/platform-tools)):
    ```bash
-   adb connect <tv-ip>:5555
-   adb install -r prism-<version>.apk
+   # Classic ADB (port 5555)
+   adb connect <TV_IP>:5555
+   adb install -r prism-tv-<version>.apk
+
+   # Or Android 11+ Wireless Debugging (pair once, then install)
+   adb pair <TV_IP>:<PAIRING_PORT>
+   adb install -r prism-tv-<version>.apk
    ```
+4. Turn debugging back OFF when finished. Future updates install cleanly over the old APK and keep all your sources, favorites, and history.
 
-4. Accept the **Allow USB debugging?** prompt on the TV the first time.
-5. When you're done, turn **USB debugging off** again. An open debugging port lets anyone on your
-   network control the TV.
+</details>
 
-Prism appears in the TV's app row. To update, install a newer APK over the old one; your sources,
-favorites and watch history are kept.
+<details open>
+<summary><strong>Option B: LG webOS TV</strong></summary>
 
----
-
-## First-time setup
-
-Open Prism and choose how your provider connects:
-
-| Type | What you need |
-|---|---|
-| **Portal (MAC)** | Portal URL, e.g. `http://example.com/c/` or `http://example.com:8080`, and a MAC address |
-| **Xtream login** | Server address, username and password |
-| **M3U playlist** | A link to an `.m3u` / `.m3u8` playlist |
-
-### Portal (MAC) tips: matching an existing box or STB Emu
-
-Most portals only accept a device they already have registered. If you're moving from a MAG box or
-STB Emu, copy its settings exactly. In STB Emu they're under **Settings → Profiles → (your profile) →
-STB configuration**:
-
-- **MAC address:** type the 12 characters; Prism adds the colons.
-- **Serial number:** copy it from STB Emu. Leave it blank only if your portal doesn't check it.
-- **STB model:** Prism defaults to **MAG424**. If STB Emu shows a different model, pick the same one.
-- **Device ID:** leave blank unless STB Emu has *Send Device ID* turned on.
-
-If the portal still says *"Please contact your provider to register this device"*, one of these
-values doesn't match what the provider has on file.
-
-Hold OK on a saved source (on the Sources screen) to edit it later.
-
----
-
-## Remote controls
-
-| Where | Button | Action |
-|---|---|---|
-| Anywhere | Back | Go back; Live TV / Video Club → Home; press twice on Home to exit |
-| Tabs | OK | Switch between Home, Live TV and Video Club |
-| Lists and grids | OK / hold OK | Open or play / add or remove favorite |
-| Live fullscreen | ▲▼, CH+/CH− | Change channel |
-| Live fullscreen | 0–9 | Jump to channel number |
-| Live fullscreen | OK, ◀ ▶ | Show info bar |
-| Movie player | OK / ⏯ | Pause / play |
-| Movie player | ◀ / ▶ (hold = faster) | Back 10 s / forward 30 s |
-| Movie player | CH+/CH− | Next / previous episode |
-
----
-
-## Troubleshooting
-
-| Problem | What it means |
-|---|---|
-| "The portal is limiting requests" | The provider is rate-limiting your account (HTTP 429). Wait a few minutes. Avoid repeatedly refreshing or reinstalling. |
-| A stream stops when another app starts | Many providers allow **one device at a time** per MAC. Close STB Emu or your MAG box while using Prism, and the other way round. |
-| "Portal returned no stream" | The provider has no playable file for that title right now. Try another quality or episode, or try again later. |
-| Remote does nothing | Rarely, the TV's keyboard app gets stuck. Restart the TV (hold Power → Restart). |
-| Live channels play but show a black screenshot | Normal on many TVs: protected video isn't captured in screenshots. |
-
----
-
-## Install on LG webOS TV
-
-Download the `.ipk` package (`tv.prism.app_<version>_all.ipk`) from the [**Releases**](../../releases/latest) page.
-
-1. On your LG TV, install **Developer Mode** from the LG Content Store, sign in with a free LG Developer account, and turn **Dev Mode Status** ON (plus **Key Server** ON).
-2. On your computer, install using either:
-   - **[webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop)** (GUI): connect to your TV and click **Install** → pick `tv.prism.app_<version>_all.ipk`.
+1. Download **`tv.prism.app_<version>_all.ipk`** from the [**Latest Release**](https://github.com/vichu259/prism-tv/releases/latest) page.
+2. On your LG TV:
+   - Open the **LG Content Store** and install the official **Developer Mode** app.
+   - Open **Developer Mode**, sign in with a free LG Developer account, turn **Dev Mode Status** **ON**, and turn **Key Server** **ON**.
+3. Install the `.ipk` from your computer using either:
+   - **[webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop)** (easiest GUI): add your TV's IP + Key Server passphrase → click **Install** → select `tv.prism.app_<version>_all.ipk`.
    - **LG webOS CLI (`@webos-tools/cli`)**:
      ```bash
      ares-install -d <tv-name> tv.prism.app_<version>_all.ipk
      ```
-3. Prism TV bundles a native Node.js webOS Luna service (`tv.prism.app.service`) inside the `.ipk` so Stalker MAC headers, cross-host redirects, Xtream, M3U, and OpenSubtitles work directly on the TV with no external proxy.
+4. Launch **Prism TV** from your LG webOS home launcher.
+   > **How Stalker works on LG webOS:** The `.ipk` bundles a native Node.js Luna service (`tv.prism.app.service`) right inside the package, so Stalker `Cookie` / `User-Agent` / `X-User-Agent` headers, cross-host redirects, Xtream, M3U, and OpenSubtitles work natively on the TV with no external server.
+
+</details>
 
 ---
 
-## Build from source
+### Part 2 — Add Your IPTV Source (First-Time Setup)
+
+When you open Prism TV for the first time (or go to **⚙ Settings → Sources → + Add source**), choose your provider type:
+
+| Source Type | What to Enter | Where to Find It |
+|---|---|---|
+| **Portal (MAC)** *(Stalker / Ministra)* | **Portal URL**, **MAC address** (`00:1A:79:...`), **STB Model** (e.g. `MAG424`), **Serial Number** *(optional)* | From your provider or **STB Emu → Settings → Profiles → Portal settings / STB configuration** |
+| **Xtream login** | **Server URL**, **Username**, **Password** | Provided by your IPTV service |
+| **M3U playlist** | **Playlist URL** (`.m3u` / `.m3u8`) | Provided by your service or a public free playlist |
+
+1. Enter your details and select **Save and load channels**.
+2. Prism automatically discovers the portal endpoint (`/portal.php`, `/server/load.php`, or `/stalker_portal/server/load.php`) and follows cross-host redirects cleanly.
+3. **Switching or testing a backup portal?** Go to **⚙ Settings → Sources**, press **Copy** next to your existing source, change only the **Portal URL**, and save — your MAC, STB model, and serial number are pre-filled automatically.
+
+---
+
+### Part 3 — Everyday Remote Controls
+
+| Where | Action | Remote Control |
+|---|---|---|
+| **Home** | Play / resume title | **OK** |
+| **Home** | Options / **Remove from history** | **Hold OK** on a history poster |
+| **Home** | Clear all watch history | Click **Clear all** next to the row title |
+| **Live TV** | Preview channel | Highlight and pause ~0.6s |
+| **Live TV** | Fullscreen / Favorite | **OK** (fullscreen) · **Hold OK** (favorite) |
+| **Fullscreen Live** | Next / previous channel | **CH+ / CH−** or **▲ / ▼** |
+| **Fullscreen Movie** | Seek, Subtitles, Sync, Speed, Aspect | **OK** to open HUD · **◀ / ▶** to seek |
+| **Anywhere** | Enable / Disable **Incognito Mode** | Enable in **⚙ Settings → Modes** · click top-bar icon to disable |
+
+---
+
+## Build from Source
 
 ### Android TV / Google TV (`android/`)
-
-Requirements: **JDK 17** and the **Android SDK** (platform 34, build-tools 34). Android Studio
-includes both.
+Requirements: **JDK 17** and **Android SDK** (platform 34, build-tools 34).
 
 ```bash
 cd android
-echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties   # path to your Android SDK
-./gradlew testDebugUnitTest        # unit tests
+echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
+./gradlew testDebugUnitTest        # run unit tests
 ./gradlew assembleRelease          # APK -> android/app/build/outputs/apk/release/app-release.apk
 ```
 
 ### LG webOS TV (`webos/`)
-
 Requirements: **Node.js 18+**.
 
 ```bash
 node webos/build-ipk.mjs           # IPK -> webos/dist/tv.prism.app_<version>_all.ipk
 ```
 
-### Project layout
+### Project Layout
 
-```
+```text
 prism-tv/
-├── android/                       # Android TV / Google TV (Kotlin, Jetpack Compose, Media3 ExoPlayer)
+├── android/                       # Android TV / Google TV (Kotlin, Jetpack Compose, Media3)
 │   └── app/src/main/java/tv/prism/app/
-│       ├── data/                  # Providers (Stalker, Xtream, M3U), subtitles, history, caching
-│       ├── player/                # PlayerManager: shared Media3 ExoPlayer, SRT overlay, buffering
-│       └── ui/                    # Compose for TV screens: Home, Live TV, Video Club, Settings
-└── webos/                         # LG webOS TV (HTML/CSS/JS + bundled Node.js Luna Service)
-    ├── app/                       # Pure-black TV UI, Magic Remote nav, player, subtitles, Incognito
-    ├── service/                   # tv.prism.app.service (HTTP header bridge + local stream proxy)
-    └── build-ipk.mjs              # Zero-dependency .ipk packager
+│       ├── data/                  # Stalker, Xtream, M3U, subtitles, history, caching
+│       ├── player/                # Shared Media3 ExoPlayer, SRT overlay, VOD buffer tuning
+│       └── ui/                    # Home, Live TV, Video Club, Player, Tabbed Settings
+├── webos/                         # LG webOS TV (HTML/CSS/JS + bundled Node.js Luna Service)
+│   ├── app/                       # Pure-black TV UI, Magic Remote nav, player, subtitles
+│   ├── service/                   # tv.prism.app.service (HTTP header bridge & stream proxy)
+│   └── build-ipk.mjs              # Zero-dependency .ipk packager
+└── docs/images/                   # README showcase artwork
 ```
 
 ---
 
 ## Privacy
 
-Prism has no accounts, analytics or ads. Your sources, favorites and watch history are stored only on
-your TV. Prism connects only to the providers you add, plus the artwork links they supply.
+Prism has **no accounts, no analytics, and no ads**. Your sources, favorites, watch history, and subtitle preferences stay strictly on your TV. Enable **Incognito Mode** anytime under **Settings → Modes** to stop recording watch history completely.
