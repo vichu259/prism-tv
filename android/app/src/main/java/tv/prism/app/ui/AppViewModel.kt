@@ -20,6 +20,9 @@ import tv.prism.app.data.Lineup
 import tv.prism.app.data.LineupCache
 import tv.prism.app.data.Programme
 import tv.prism.app.data.Provider
+import tv.prism.app.data.RecommendationCatalog
+import tv.prism.app.data.RecommendationRow
+import tv.prism.app.data.RecommendedTitle
 import tv.prism.app.data.RemoteSubtitle
 import tv.prism.app.data.Source
 import tv.prism.app.data.SourceStore
@@ -119,6 +122,8 @@ data class UiState(
     val incognito: Boolean = false,
     /** Favorite movies/shows ("My list"). */
     val vodFavorites: List<HistoryEntry> = emptyList(),
+    /** Streaming platform trending rows shown on Home (Netflix, Prime, Apple TV+, Max, Disney+). */
+    val recommendations: List<RecommendationRow> = emptyList(),
     val hasVod: Boolean = false,
     val vod: VodState = VodState(),
 ) {
@@ -164,6 +169,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         active?.let(::loadSource)
+        loadRecommendations()
+    }
+
+    private fun loadRecommendations() {
+        viewModelScope.launch {
+            val rows = runCatching { RecommendationCatalog.load() }.getOrDefault(emptyList())
+            if (rows.isNotEmpty()) _ui.update { it.copy(recommendations = rows) }
+        }
     }
 
     // --- sources -------------------------------------------------------------------------
@@ -501,6 +514,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val item = entry.vod ?: return
         setSection(Section.Vod)
         openVod(item)
+    }
+
+    /** OK on a Home recommendation: jump straight to Video Club searching for that title across All categories. */
+    fun openRecommendation(rec: RecommendedTitle) {
+        if (!_ui.value.hasVod) return
+        previewJob?.cancel()
+        player.stop()
+        val existingCats = _ui.value.vod.categories
+        val allId = existingCats.firstOrNull { it.id == "*" || it.id == "__all" }?.id ?: "*"
+        _ui.update {
+            it.copy(
+                section = Section.Vod,
+                playing = null,
+                vod = it.vod.copy(
+                    selected = null,
+                    categoryId = allId,
+                    query = rec.title,
+                    items = emptyList(),
+                    page = 0,
+                    hasMore = true,
+                    error = null,
+                ),
+            )
+        }
+        vodJob?.cancel()
+        if (existingCats.isEmpty()) {
+            val p = provider ?: return
+            updateVod { it.copy(loading = true, error = null) }
+            vodJob = viewModelScope.launch {
+                runCatching { p.vodCategories() }
+                    .onSuccess { cats ->
+                        val groups = CategoryGroups.group(cats.filter { it.id != "*" })
+                        val catId = cats.firstOrNull { it.id == "*" || it.id == "__all" }?.id ?: cats.firstOrNull()?.id ?: "*"
+                        updateVod { it.copy(categories = cats, groups = groups, categoryId = catId, loading = false) }
+                        fetchVodPage()
+                    }
+                    .onFailure { e -> updateVod { it.copy(loading = false, error = e.message ?: "Couldn't load the video library") } }
+            }
+        } else {
+            vodJob = viewModelScope.launch { fetchVodPage() }
+        }
     }
 
     fun setSection(section: Section) {

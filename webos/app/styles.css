@@ -493,3 +493,56 @@ html, body {
   font-weight: 600;
 }
 .center-msg { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; color: var(--muted); font-size: 22px; text-align: center; padding: 32px; }
+
+/* Animated Netflix-style Prism Launch Splash */
+.launch-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 380ms ease;
+}
+.launch-splash.fade-out { opacity: 0; pointer-events: none; }
+.splash-aura {
+  position: absolute;
+  width: 560px;
+  height: 560px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0,229,255,0.34) 0%, rgba(124,92,255,0.22) 45%, rgba(224,86,253,0.08) 72%, transparent 100%);
+  animation: splashGlow 1.5s ease-out forwards;
+}
+.splash-logo {
+  position: relative;
+  width: 196px;
+  height: 196px;
+  border-radius: 32px;
+  object-fit: cover;
+  animation: splashLogoIn 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.splash-wordmark {
+  position: relative;
+  margin-top: 28px;
+  font-size: 48px;
+  font-weight: 900;
+  color: #fff;
+  opacity: 0;
+  letter-spacing: 6px;
+  animation: splashWordIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.32s forwards;
+}
+.splash-beam {
+  position: relative;
+  margin-top: 18px;
+  height: 4px;
+  width: 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, #00e5ff, #7c5cff, #e056fd, transparent);
+  animation: splashBeamIn 0.6s ease-out 0.35s forwards;
+}
+@keyframes splashGlow { from { opacity: 0; transform: scale(0.7); } to { opacity: 1; transform: scale(1.05); } }
+@keyframes splashLogoIn { from { opacity: 0; transform: scale(0.68); } to { opacity: 1; transform: scale(1); } }
+@keyframes splashWordIn { from { opacity: 0; letter-spacing: 6px; } to { opacity: 1; letter-spacing: 18px; } }
+@keyframes splashBeamIn { from { width: 0; } to { width: 300px; } }

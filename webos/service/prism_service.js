@@ -8,7 +8,7 @@ const Service = require("webos-service");
 
 const service = new Service("tv.prism.app.service");
 
-function fetchWithRedirects(targetUrl, headers, timeoutMs, redirectsLeft, cb) {
+function fetchWithRedirects(targetUrl, headers, timeoutMs, redirectsLeft, cb, method, reqBody) {
   let parsed;
   try {
     parsed = new URL(targetUrl);
@@ -18,6 +18,10 @@ function fetchWithRedirects(targetUrl, headers, timeoutMs, redirectsLeft, cb) {
 
   const lib = parsed.protocol === "https:" ? https : http;
   const reqHeaders = Object.assign({ "Accept-Encoding": "gzip, deflate" }, headers || {});
+  const httpMethod = method || "GET";
+  if (reqBody && !reqHeaders["Content-Length"]) {
+    reqHeaders["Content-Length"] = Buffer.byteLength(reqBody, "utf8");
+  }
 
   const req = lib.request(
     {
@@ -25,7 +29,7 @@ function fetchWithRedirects(targetUrl, headers, timeoutMs, redirectsLeft, cb) {
       hostname: parsed.hostname,
       port: parsed.port || (parsed.protocol === "https:" ? 443 : 80),
       path: parsed.pathname + parsed.search,
-      method: "GET",
+      method: httpMethod,
       headers: reqHeaders,
       timeout: timeoutMs || 25000,
     },
@@ -72,6 +76,7 @@ function fetchWithRedirects(targetUrl, headers, timeoutMs, redirectsLeft, cb) {
     req.destroy(new Error("Request timed out"));
   });
   req.on("error", (err) => cb(err));
+  if (reqBody) req.write(reqBody);
   req.end();
 }
 
@@ -85,19 +90,27 @@ service.register("http", (message) => {
     message.respond({ returnValue: false, errorText: "Missing url" });
     return;
   }
-  fetchWithRedirects(payload.url, payload.headers || {}, payload.timeoutMs || 25000, 5, (err, res) => {
-    if (err) {
-      message.respond({ returnValue: false, errorText: err.message || String(err) });
-      return;
-    }
-    message.respond({
-      returnValue: true,
-      status: res.status,
-      finalUrl: res.finalUrl,
-      fullUrl: res.fullUrl,
-      body: res.body,
-    });
-  });
+  fetchWithRedirects(
+    payload.url,
+    payload.headers || {},
+    payload.timeoutMs || 25000,
+    5,
+    (err, res) => {
+      if (err) {
+        message.respond({ returnValue: false, errorText: err.message || String(err) });
+        return;
+      }
+      message.respond({
+        returnValue: true,
+        status: res.status,
+        finalUrl: res.finalUrl,
+        fullUrl: res.fullUrl,
+        body: res.body,
+      });
+    },
+    payload.method || "GET",
+    payload.body || null
+  );
 });
 
 // Local stream proxy on 127.0.0.1 so webOS <video> can play streams requiring custom MAG User-Agent headers.

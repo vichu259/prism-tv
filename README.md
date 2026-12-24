@@ -20,6 +20,15 @@ Prism connects to the same **Stalker / Ministra portals** that MAG boxes and STB
 
 ## Feature Tour
 
+### Cinema Launch Intro & Signature Chime
+<p align="center">
+  <img src="docs/images/launch-splash.jpg" alt="Prism TV Animated Launch Splash" width="100%" />
+</p>
+
+- Pure pitch-black animated startup screen featuring the glowing 3D glass play-prism emblem, expanding `P R I S M` wordmark, spectral light beam, and an original synthesized stereo cinema launch chime — while Home loads silently in the background.
+
+---
+
 ### Home Hub — Resume Watching, My List & History Controls
 <p align="center">
   <img src="docs/images/home-hero.jpg" alt="Prism TV Home Hub" width="100%" />
@@ -29,6 +38,16 @@ Prism connects to the same **Stalker / Ministra portals** that MAG boxes and STB
 - **Continue Watching & Recently Watched:** press **OK** to resume right where you left off.
 - **Delete individual or all history:** **Hold OK** on any history poster to remove just that title (and reset its resume position), or click **Clear all** next to the row header to wipe all watch history for the active source.
 - **My List & Favorite Channels:** quick-access rails built entirely from local TV storage so Home opens instantaneously.
+
+---
+
+### Streaming Recommendations — Netflix, Prime Video, Apple TV+, Max & Disney+
+<p align="center">
+  <img src="docs/images/recommendations.jpg" alt="Prism TV Streaming Platform Recommendations" width="100%" />
+</p>
+
+- **Dedicated Top Movies & Top Series rows** for **Netflix**, **Prime Video**, **Apple TV+**, **Max**, and **Disney+** — powered by live public catalogs (zero API keys, 6-hour cache, zero extra calls to your IPTV portal on startup).
+- **One-click Video Club search:** highlight any recommended title to preview its widescreen backdrop, IMDb rating, and synopsis, then press **OK** to jump straight into **Video Club** searching for that title across all categories.
 
 ---
 

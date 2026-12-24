@@ -52,6 +52,7 @@
 
     history: [],
     vodFavorites: [],
+    recommendations: [],
     incognito: S.getIncognito(),
     vodListMode: S.getVodListMode(),
     liveGridMode: S.getLiveGridMode(),
@@ -80,6 +81,7 @@
     editingSource: null,
     homeHeroEntry: null,
     homeHeroChannel: null,
+    homeHeroRec: null,
   };
 
   let toastTimer = null;
@@ -201,6 +203,34 @@
       state.vod.error = e.message || "Couldn't load titles";
       render();
     }
+  }
+
+  async function openRecommendation(rec) {
+    if (!state.provider || !state.provider.hasVod) return;
+    stopPreviewVideo();
+    state.section = "vod";
+    state.vod.selected = null;
+    state.vod.query = rec.title;
+    if (!state.vod.categories.length) {
+      state.vod.loading = true;
+      render();
+      try {
+        const cats = await state.provider.vodCategories();
+        state.vod.categories = cats;
+        state.vod.groups = P.groupCategories(cats.filter((c) => c.id !== "*"));
+        const allCat = cats.find((c) => c.id === "*" || c.id === "__all") || cats[0];
+        state.vod.categoryId = allCat ? allCat.id : "*";
+      } catch (e) {
+        state.vod.loading = false;
+        state.vod.error = e.message || "Couldn't load Video Club";
+        render();
+        return;
+      }
+    } else {
+      const allCat = state.vod.categories.find((c) => c.id === "*" || c.id === "__all");
+      state.vod.categoryId = allCat ? allCat.id : "*";
+    }
+    await loadVodPage(1, false);
   }
 
   async function openVodDetail(item) {
@@ -491,13 +521,17 @@
     const seenRow = validHist.filter((e) => e.vod && (e.finished || !e.positionMs));
     const favVods = state.vodFavorites;
     const favChs = state.lineup.channels.filter((c) => state.favorites.has(c.id));
+    const recRows = state.provider && state.provider.hasVod ? state.recommendations : [];
 
-    if (!state.homeHeroEntry && !state.homeHeroChannel) {
+    if (!state.homeHeroEntry && !state.homeHeroChannel && !state.homeHeroRec) {
       state.homeHeroEntry = continueRow[0] || seenRow[0] || favVods[0] || null;
       if (!state.homeHeroEntry) state.homeHeroChannel = favChs[0] || null;
+      if (!state.homeHeroEntry && !state.homeHeroChannel && recRows.length) {
+        state.homeHeroRec = recRows[0].items[0] || null;
+      }
     }
 
-    const hasRows = continueRow.length || seenRow.length || favVods.length || favChs.length;
+    const hasRows = continueRow.length || seenRow.length || favVods.length || favChs.length || recRows.length;
     if (!hasRows) {
       root.innerHTML =
         renderHeader(true) +
@@ -519,11 +553,20 @@
       return;
     }
 
-    const heroArt = (state.homeHeroEntry && state.homeHeroEntry.vod && state.homeHeroEntry.vod.poster) ||
+    const heroArt = (state.homeHeroRec && state.homeHeroRec.backdropUrl) ||
+      (state.homeHeroEntry && state.homeHeroEntry.vod && state.homeHeroEntry.vod.poster) ||
       (state.homeHeroChannel && state.homeHeroChannel.logo) || "";
 
     let heroHtml = "";
-    if (state.homeHeroEntry && state.homeHeroEntry.vod) {
+    if (state.homeHeroRec) {
+      const r = state.homeHeroRec;
+      heroHtml =
+        '<div class="hero-eyebrow"><img src="assets/prism_icon.png"/><span>' + (r.isSeries ? "SERIES" : "FILM") + '</span><span class="meta-pill" style="background:' + esc(r.color) + '44;color:#fff;">' + esc(r.platformBadge) + '</span></div>' +
+        '<div class="hero-title">' + esc(r.title) + '</div>' +
+        '<div class="hero-meta">' + esc([r.year, r.rating ? "★ " + r.rating : ""].filter(Boolean).join("   ·   ")) + '</div>' +
+        (r.description ? '<div class="hero-desc">' + esc(r.description) + '</div>' : '') +
+        '<div class="hero-hint" style="color:var(--accent);font-weight:700;">OK  Search in Video Club</div>';
+    } else if (state.homeHeroEntry && state.homeHeroEntry.vod) {
       const v = state.homeHeroEntry.vod;
       const pct = state.homeHeroEntry.durationMs > 0 ? Math.min(100, (state.homeHeroEntry.positionMs / state.homeHeroEntry.durationMs) * 100) : 0;
       heroHtml =
@@ -571,6 +614,20 @@
       chRowHtml += '</div></section>';
     }
 
+    let recHtml = "";
+    recRows.forEach((row, rIdx) => {
+      if (!row.items.length) return;
+      recHtml += '<section class="rail-section"><div class="rail-header">' +
+        '<span style="width:5px;height:22px;border-radius:3px;background:' + esc(row.color) + ';display:inline-block;"></span>' +
+        '<span class="rail-title">' + esc(row.title) + '</span></div><div class="rail-row">';
+      row.items.forEach((rec, iIdx) => {
+        recHtml += '<button class="poster-card focusable" data-rec-row="' + rIdx + '" data-rec-idx="' + iIdx + '">' +
+          (rec.posterUrl ? '<img src="' + esc(rec.posterUrl) + '" alt=""/>' : '<div class="poster-fallback">' + esc(rec.title) + '</div>') +
+          '</button>';
+      });
+      recHtml += '</div></section>';
+    });
+
     root.innerHTML =
       '<div class="home-hub">' +
       (heroArt ? '<img class="hero-bg" src="' + esc(heroArt) + '"/><div class="hero-grad-h"></div><div class="hero-grad-v"></div>' : '') +
@@ -582,6 +639,7 @@
       posterRowHtml("seen", "Recently Watched", seenRow, !continueRow.length && validHist.length > 0) +
       posterRowHtml("fav", "My List", favVods, false) +
       chRowHtml +
+      recHtml +
       '  </div>' +
       '</div></div>';
 
@@ -623,6 +681,27 @@
       const ch = favChs[Number(el.dataset.favch)];
       el.onclick = () => playLiveChannel(ch);
       window.PrismSpatial.bindLongClick(el, () => toggleChannelFav(ch));
+    });
+
+    root.querySelectorAll("[data-rec-row]").forEach((el) => {
+      const rec = recRows[Number(el.dataset.recRow)].items[Number(el.dataset.recIdx)];
+      el.onfocus = () => {
+        state.homeHeroRec = rec;
+        state.homeHeroEntry = null;
+        state.homeHeroChannel = null;
+        const bg = root.querySelector(".hero-bg");
+        if (bg && rec.backdropUrl) bg.src = rec.backdropUrl;
+        const hd = root.querySelector("#hero-details");
+        if (hd) {
+          hd.innerHTML =
+            '<div class="hero-eyebrow"><img src="assets/prism_icon.png"/><span>' + (rec.isSeries ? "SERIES" : "FILM") + '</span><span class="meta-pill" style="background:' + esc(rec.color) + '44;color:#fff;">' + esc(rec.platformBadge) + '</span></div>' +
+            '<div class="hero-title">' + esc(rec.title) + '</div>' +
+            '<div class="hero-meta">' + esc([rec.year, rec.rating ? "★ " + rec.rating : ""].filter(Boolean).join("   ·   ")) + '</div>' +
+            (rec.description ? '<div class="hero-desc">' + esc(rec.description) + '</div>' : '') +
+            '<div class="hero-hint" style="color:var(--accent);font-weight:700;">OK  Search in Video Club</div>';
+        }
+      };
+      el.onclick = () => openRecommendation(rec);
     });
   }
 
@@ -1161,7 +1240,63 @@
 
   window.PrismApp = { toast };
 
+  // Signature Prism cinema launch chime via Web Audio API + dismiss splash after 1.55s
+  function playLaunchChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const now = ctx.currentTime + 0.02;
+      // Beat 1 & Beat 2 warm sub-bass pulses
+      [[0, 65.41, 0.35], [0.26, 65.41, 0.65], [0.26, 130.81, 0.45]].forEach(([off, freq, dur]) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + off);
+        gain.gain.setValueAtTime(0.001, now + off);
+        gain.gain.exponentialRampToValueAtTime(0.28, now + off + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + off + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + off);
+        osc.stop(now + off + dur + 0.05);
+      });
+      // Glass-prism Cadd9 shimmer chord
+      [261.63, 392.0, 587.33, 659.25, 783.99].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + 0.25);
+        gain.gain.setValueAtTime(0.001, now + 0.25);
+        gain.gain.exponentialRampToValueAtTime(0.09 / (1 + i * 0.25), now + 0.45);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + 0.25);
+        osc.stop(now + 1.65);
+      });
+      setTimeout(() => { try { ctx.close(); } catch (_) {} }, 1900);
+    } catch (_) {}
+  }
+
+  playLaunchChime();
+  setTimeout(() => {
+    const sp = document.getElementById("launch-splash");
+    if (sp) {
+      sp.classList.add("fade-out");
+      setTimeout(() => sp.remove(), 420);
+    }
+  }, 1450);
+
   // Boot
+  if (window.PrismRecommendations) {
+    window.PrismRecommendations.load(false).then((rows) => {
+      if (rows && rows.length) {
+        state.recommendations = rows;
+        if (state.screen === "home" && state.section === "home") render();
+      }
+    }).catch(() => {});
+  }
   if (state.active) loadSource(state.active, false);
   else {
     state.screen = "settings";

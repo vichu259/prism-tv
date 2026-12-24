@@ -6,7 +6,13 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
@@ -16,6 +22,7 @@ import java.io.File
 import tv.prism.app.ui.AppViewModel
 import tv.prism.app.ui.HomeScreen
 import tv.prism.app.ui.PlayerScreen
+import tv.prism.app.ui.PrismLaunchSplash
 import tv.prism.app.ui.PrismTheme
 import tv.prism.app.ui.Screen
 import tv.prism.app.ui.SetupScreen
@@ -32,11 +39,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             PrismTheme {
                 val state by vm.ui.collectAsStateWithLifecycle()
-                when (state.screen) {
-                    Screen.Setup -> SetupScreen(vm, state)
-                    Screen.Home -> HomeScreen(vm, state)
-                    Screen.Player -> PlayerScreen(vm, state)
-                    Screen.VodPlayer -> VodPlayerScreen(vm, state)
+                var showSplash by rememberSaveable { mutableStateOf(true) }
+                Box(Modifier.fillMaxSize()) {
+                    when (state.screen) {
+                        Screen.Setup -> SetupScreen(vm, state)
+                        Screen.Home -> HomeScreen(vm, state)
+                        Screen.Player -> PlayerScreen(vm, state)
+                        Screen.VodPlayer -> VodPlayerScreen(vm, state)
+                    }
+                    if (showSplash) {
+                        PrismLaunchSplash(onFinished = { showSplash = false })
+                    }
                 }
             }
         }

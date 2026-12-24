@@ -56,6 +56,8 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import tv.prism.app.data.Channel
 import tv.prism.app.data.HistoryEntry
+import tv.prism.app.data.RecommendationRow
+import tv.prism.app.data.RecommendedTitle
 
 /**
  * Netflix TV–inspired Home on pure pitch black (#000000):
@@ -70,6 +72,7 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
     val seenRow = history.filter { it.vod != null && !it.inProgress }
     val favoriteTitles = state.vodFavorites
     val favorites = state.lineup.channels.filter { it.id in state.favorites }
+    val recRows = if (state.hasVod) state.recommendations else emptyList()
 
     var actionEntry by remember { mutableStateOf<HistoryEntry?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
@@ -80,8 +83,16 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
     var focusedChannel by remember(favorites.firstOrNull()?.id) {
         mutableStateOf(if (continueRow.isEmpty() && seenRow.isEmpty() && favoriteTitles.isEmpty()) favorites.firstOrNull() else null)
     }
-    val onEntry: (HistoryEntry) -> Unit = { focusedEntry = it; focusedChannel = null }
-    val onChannel: (Channel) -> Unit = { focusedChannel = it; focusedEntry = null }
+    var focusedRec by remember(recRows.firstOrNull()?.items?.firstOrNull()?.id) {
+        mutableStateOf(
+            if (continueRow.isEmpty() && seenRow.isEmpty() && favoriteTitles.isEmpty() && favorites.isEmpty()) {
+                recRows.firstOrNull()?.items?.firstOrNull()
+            } else null,
+        )
+    }
+    val onEntry: (HistoryEntry) -> Unit = { focusedEntry = it; focusedChannel = null; focusedRec = null }
+    val onChannel: (Channel) -> Unit = { focusedChannel = it; focusedEntry = null; focusedRec = null }
+    val onRec: (RecommendedTitle) -> Unit = { focusedRec = it; focusedEntry = null; focusedChannel = null }
     val canClearHistory = history.isNotEmpty()
 
     val rows = buildList<@Composable () -> Unit> {
@@ -107,6 +118,9 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
         }
         if (favoriteTitles.isNotEmpty()) add { NetflixPosterRow("My List", favoriteTitles, vm, onEntry, onClick = vm::openFromHistory) }
         if (favorites.isNotEmpty()) add { NetflixChannelRow("Favorite Channels", favorites, state, vm, onChannel) }
+        recRows.forEach { recRow ->
+            if (recRow.items.isNotEmpty()) add { RecommendationPosterRow(recRow, vm, onRec) }
+        }
     }
 
     if (rows.isEmpty()) {
@@ -121,7 +135,7 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
     }
 
     val heroChannel = focusedChannel ?: focusedEntry?.let { vm.channelFor(it) }
-    val heroArt = focusedEntry?.vod?.poster ?: heroChannel?.logo
+    val heroArt = focusedRec?.backdropUrl ?: focusedEntry?.vod?.poster ?: heroChannel?.logo
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Full-bleed Netflix-style hero backdrop fading into pure #000000.
@@ -158,7 +172,7 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
         }
 
         Column(Modifier.fillMaxSize().padding(top = 74.dp)) {
-            NetflixHeroDetails(state, focusedEntry, heroChannel)
+            NetflixHeroDetails(state, focusedEntry, heroChannel, focusedRec)
             LazyColumn(
                 contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -195,7 +209,7 @@ fun HomeHub(vm: AppViewModel, state: UiState) {
 private val LocalFirstFocus = androidx.compose.runtime.compositionLocalOf<FocusRequester?> { null }
 
 @Composable
-private fun NetflixHeroDetails(state: UiState, entry: HistoryEntry?, ch: Channel?) {
+private fun NetflixHeroDetails(state: UiState, entry: HistoryEntry?, ch: Channel?, rec: RecommendedTitle? = null) {
     val item = entry?.vod
     Column(
         Modifier
@@ -205,6 +219,56 @@ private fun NetflixHeroDetails(state: UiState, entry: HistoryEntry?, ch: Channel
         verticalArrangement = Arrangement.Center,
     ) {
         when {
+            rec != null -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PrismMark(size = 16.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (rec.isSeries) "SERIES" else "FILM",
+                        color = Palette.Text.copy(alpha = 0.78f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 3.sp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    MetaPill(
+                        rec.platformBadge,
+                        bg = Color(rec.accentHex).copy(alpha = 0.28f),
+                        fg = Palette.Text,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    rec.title,
+                    color = Palette.Text,
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.6).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                val meta = listOfNotNull(
+                    rec.year.ifBlank { null },
+                    rec.rating.ifBlank { null }?.let { "★ $it" },
+                ).joinToString("   ·   ")
+                if (meta.isNotEmpty()) {
+                    Text(meta, color = Palette.Text.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+                if (rec.description.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        rec.description,
+                        color = Palette.Text.copy(alpha = 0.78f),
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("OK  Search in Video Club", color = Palette.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
             item != null -> {
                 // Iconic Netflix "N SERIES" / "N FILM" style eyebrow using our crimson PrismMark.
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -611,6 +675,73 @@ private fun NetflixPosterCard(
                         .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 7.dp),
                 ) {
                     ProgressLine(e.progress, color = Palette.Accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationPosterRow(
+    row: RecommendationRow,
+    vm: AppViewModel,
+    onFocus: (RecommendedTitle) -> Unit,
+) {
+    val first = LocalFirstFocus.current
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 2.dp),
+        ) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(row.accentHex)),
+            )
+            Spacer(Modifier.width(10.dp))
+            SectionTitle(row.title)
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            itemsIndexed(row.items, key = { _, it -> it.id }) { i, rec ->
+                Surface(
+                    onClick = { vm.openRecommendation(rec) },
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(4.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f),
+                    border = ClickableSurfaceDefaults.border(
+                        border = Border.None,
+                        focusedBorder = Border(BorderStroke(3.dp, Palette.Text), shape = RoundedCornerShape(4.dp)),
+                    ),
+                    colors = ClickableSurfaceDefaults.colors(containerColor = Palette.Panel, focusedContainerColor = Palette.PanelHi),
+                    modifier = (if (i == 0 && first != null) Modifier.focusRequester(first) else Modifier)
+                        .width(132.dp)
+                        .aspectRatio(2f / 3f)
+                        .onFocusChanged { if (it.isFocused) onFocus(rec) },
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (!rec.posterUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = rec.posterUrl,
+                                contentDescription = rec.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                rec.title,
+                                color = Palette.Muted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
                 }
             }
         }

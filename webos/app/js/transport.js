@@ -59,6 +59,26 @@
       return r.body;
     },
 
+    async postJson(url, payload, headers, timeoutMs) {
+      const bodyStr = JSON.stringify(payload);
+      const reqHeaders = Object.assign({ "Content-Type": "application/json", Accept: "application/json" }, headers || {});
+      if (hasLuna()) {
+        const res = await lunaCall("http", {
+          url,
+          method: "POST",
+          headers: reqHeaders,
+          body: bodyStr,
+          timeoutMs: timeoutMs || 15000,
+        });
+        if (!res.returnValue) throw new Error(res.errorText || "HTTP POST failed");
+        if (res.status < 200 || res.status >= 300) throw new Error("HTTP " + res.status);
+        return res.body || "";
+      }
+      const resp = await fetch(url, { method: "POST", headers: reqHeaders, body: bodyStr });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return await resp.text();
+    },
+
     async proxyStreamUrl(url, userAgent) {
       if (!hasLuna() || !userAgent) return url;
       try {
