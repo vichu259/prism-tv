@@ -770,9 +770,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         episode: VodEpisode? = null,
         customQuery: String? = null,
     ) {
-        val rawSearch = customQuery?.trim()?.takeIf { it.isNotEmpty() } ?: item.displayName
+        val rawInput = customQuery?.trim()?.takeIf { it.isNotEmpty() } ?: item.displayName
+        // Allow overriding Season/Episode right inside the custom search box (e.g. "Jujutsu Kaisen S01E05" or "S2E1").
+        val seMatch = Regex("""(?i)\bS(\d{1,2})\s*E(\d{1,3})\b""").find(rawInput)
+        val effSeason = seMatch?.groupValues?.get(1)?.toIntOrNull() ?: season?.number
+        val effEpisode = seMatch?.groupValues?.get(2)?.toIntOrNull() ?: episode?.number
+        val rawSearch = if (seMatch != null) rawInput.replace(seMatch.value, " ").replace(Regex("""\s+"""), " ").trim() else rawInput
         val (clean, _) = SubtitleSearch.cleanTitle(rawSearch, if (customQuery == null) item.year else "")
-        val label = clean + if (season != null && episode != null && season.number > 0) " S${season.number}E${episode.number}" else ""
+        val label = clean + if (effSeason != null && effEpisode != null && effSeason > 0 && effEpisode > 0) {
+            " S%02dE%02d".format(java.util.Locale.US, effSeason, effEpisode)
+        } else ""
         val key = resumeKey(item, episode)
         val alreadyIds = SubtitleSearch.cachedIds(getApplication(), key)
         val info = player.currentVideoInfo()
@@ -800,8 +807,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 SubtitleSearch.search(
                     title = rawSearch,
                     year = if (customQuery == null) item.year else "",
-                    season = season?.number,
-                    episode = episode?.number,
+                    season = effSeason,
+                    episode = effEpisode,
                     videoFps = fps,
                 )
             }

@@ -5,9 +5,13 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.zip.GZIPInputStream
+import okhttp3.Request
+import org.json.JSONArray
 
 /** One cue parsed from an .srt file. */
 data class SrtCue(val startMs: Long, val endMs: Long, val text: String)
@@ -42,7 +46,9 @@ data class RemoteSubtitle(
 object SubtitleSearch {
     private const val CINEMETA = "https://v3-cinemeta.strem.io/catalog"
     private const val OPENSUBTITLES = "https://opensubtitles-v3.strem.io/subtitles"
-    private val HEADERS = mapOf("User-Agent" to "PrismTV/0.3.2")
+    private const val OPENSUBTITLES_REST = "https://rest.opensubtitles.org/search"
+    private val HEADERS = mapOf("User-Agent" to "PrismTV/0.5.0")
+    private val REST_HEADERS = mapOf("User-Agent" to "TemporaryUserAgent")
 
     val SEASON_LANGUAGES = listOf(
         "en" to "English",
@@ -95,33 +101,73 @@ object SubtitleSearch {
     ): List<RemoteSubtitle> {
         val isSeries = season != null && episode != null && season > 0 && episode > 0
         val subPath = if (isSeries) "series/$imdbId:$season:$episode.json" else "movie/$imdbId.json"
-        val subJson = JSONObject(Http.get(Http.client, "$OPENSUBTITLES/$subPath", HEADERS))
-        val arr = subJson.optJSONArray("subtitles") ?: return emptyList()
-
         val seen = HashSet<String>()
         val all = mutableListOf<RemoteSubtitle>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val url = o.optString("url").trim()
-            if (url.isEmpty()) continue
-            val rawLang = o.optString("lang").trim().lowercase()
-            val (code, display) = mapLanguage(rawLang)
-            val release = o.optString("movieReleaseName").ifBlank { o.optString("subtitleFileName") }
-                .removeSuffix(".srt").ifBlank { display }
-            val fpsMilli = o.optInt("fpsMilli", 0)
-            val fps = if (fpsMilli > 0) fpsMilli / 1000f else 0f
-            val format = o.optString("releaseFormat").trim()
-            val dedupKey = "$code|${release.lowercase()}|$fpsMilli"
-            if (!seen.add(dedupKey)) continue
-            all += RemoteSubtitle(
-                id = o.optString("id").ifBlank { "$i" },
-                url = url,
-                language = display,
-                langCode = code,
-                release = release,
-                fps = fps,
-                format = format,
-            )
+
+        // 1) Primary: OpenSubtitles v3 (fast Stremio mirror; .srt only)
+        runCatching {
+            val subJson = JSONObject(Http.get(Http.client, "$OPENSUBTITLES/$subPath", HEADERS))
+            val arr = subJson.optJSONArray("subtitles") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url").trim()
+                if (url.isEmpty()) continue
+                val rawLang = o.optString("lang").trim().lowercase()
+                val (code, display) = mapLanguage(rawLang)
+                val release = o.optString("movieReleaseName").ifBlank { o.optString("subtitleFileName") }
+                    .removeSuffix(".srt").ifBlank { display }
+                val fpsMilli = o.optInt("fpsMilli", 0)
+                val fps = if (fpsMilli > 0) fpsMilli / 1000f else 0f
+                val format = o.optString("releaseFormat").trim()
+                val dedupKey = "$code|${release.lowercase()}|$fpsMilli"
+                if (!seen.add(dedupKey)) continue
+                all += RemoteSubtitle(
+                    id = o.optString("id").ifBlank { "$i" },
+                    url = url,
+                    language = display,
+                    langCode = code,
+                    release = release,
+                    fps = fps,
+                    format = format,
+                )
+            }
+        }
+
+        // 2) Secondary: OpenSubtitles REST API — includes .ass/.ssa subtitles (essential for anime like Jujutsu Kaisen)
+        // Always query when English results are sparse or missing.
+        if (all.count { it.langCode == "en" } < 3) {
+            val numImdb = imdbId.removePrefix("tt").trimStart('0').ifBlank { imdbId.removePrefix("tt") }
+            val restUrl = if (isSeries) {
+                "$OPENSUBTITLES_REST/episode-$episode/imdbid-$numImdb/season-$season/sublanguageid-eng"
+            } else {
+                "$OPENSUBTITLES_REST/imdbid-$numImdb/sublanguageid-eng"
+            }
+            runCatching {
+                val arr = JSONArray(Http.get(Http.client, restUrl, REST_HEADERS))
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val dlUrl = o.optString("SubDownloadLink").trim()
+                    if (dlUrl.isEmpty()) continue
+                    val fmt = o.optString("SubFormat").trim().lowercase()
+                    if (fmt !in setOf("srt", "ass", "ssa", "vtt", "")) continue
+                    val release = o.optString("MovieReleaseName").ifBlank { o.optString("SubFileName") }
+                        .replace(Regex("""\.(srt|ass|ssa|vtt)$""", RegexOption.IGNORE_CASE), "")
+                        .ifBlank { "English" }
+                    val fps = o.optString("MovieFPS").toFloatOrNull() ?: 0f
+                    val fpsMilli = (fps * 1000f).toInt()
+                    val dedupKey = "en|${release.lowercase()}|$fpsMilli"
+                    if (!seen.add(dedupKey)) continue
+                    all += RemoteSubtitle(
+                        id = "osr_" + o.optString("IDSubtitleFile").ifBlank { "$i" },
+                        url = dlUrl,
+                        language = "English",
+                        langCode = "en",
+                        release = release,
+                        fps = fps,
+                        format = fmt.uppercase(),
+                    )
+                }
+            }
         }
 
         // Prioritize English first, then common Indian languages; within each language, prefer FPS match + HD/WEB releases.
@@ -163,7 +209,19 @@ object SubtitleSearch {
     }
 
     suspend fun download(context: Context, sub: RemoteSubtitle, key: String): ExternalSubtitleTrack = withContext(Dispatchers.IO) {
-        val body = Http.get(Http.client, sub.url, HEADERS)
+        val ua = if (sub.id.startsWith("osr_")) "TemporaryUserAgent" else "PrismTV/0.5.0"
+        val req = Request.Builder().url(sub.url).header("User-Agent", ua).build()
+        val rawBytes = Http.client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code} downloading subtitle")
+            resp.body?.bytes() ?: throw java.io.IOException("Empty subtitle download")
+        }
+        // Transparently gunzip .gz subtitle downloads from rest.opensubtitles.org
+        val isGzip = rawBytes.size >= 2 && rawBytes[0] == 0x1F.toByte() && rawBytes[1] == 0x8B.toByte()
+        val body = if (isGzip) {
+            GZIPInputStream(ByteArrayInputStream(rawBytes)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } else {
+            String(rawBytes, Charsets.UTF_8)
+        }
         val dir = File(context.cacheDir, "subtitles").apply { mkdirs() }
         val safeKey = sanitize(key)
         val safeId = sanitize(sub.id).ifBlank { "sub" }
@@ -240,12 +298,17 @@ object SubtitleSearch {
     }
 
     private val SRT_TIME = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})""")
+    private val ASS_TIME = Regex("""(\d{1,2}):(\d{2}):(\d{2})[.,](\d{2})""")
     private val HTML_TAG = Regex("""<[^>]+>""")
-    private val ASS_TAG = Regex("""\{\\[^}]+\}""")
+    private val ASS_TAG = Regex("""\{[^}]*\}""")
 
-    /** Parse an .srt subtitle file into sorted [SrtCue] entries. */
+    /** Parse an .srt or .ass/.ssa subtitle file into sorted [SrtCue] entries. */
     fun parseSrt(raw: String): List<SrtCue> {
         val text = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        if (text.contains("[Events]", ignoreCase = true) && text.contains("Dialogue:", ignoreCase = true)) {
+            val assCues = parseAss(text)
+            if (assCues.isNotEmpty()) return assCues
+        }
         val blocks = text.split(Regex("""\n\s*\n"""))
         val cues = ArrayList<SrtCue>(blocks.size)
         for (block in blocks) {
@@ -267,6 +330,37 @@ object SubtitleSearch {
         }
         cues.sortBy { it.startMs }
         return cues
+    }
+
+    /** Parse SubStation Alpha (.ass / .ssa) Dialogue lines commonly used for anime subtitles. */
+    private fun parseAss(text: String): List<SrtCue> {
+        val cues = ArrayList<SrtCue>()
+        for (line in text.lineSequence()) {
+            if (!line.startsWith("Dialogue:", ignoreCase = true)) continue
+            val payload = line.substringAfter(':')
+            val parts = payload.split(',', limit = 10)
+            if (parts.size < 10) continue
+            val start = parseAssTime(parts[1].trim()) ?: continue
+            val end = parseAssTime(parts[2].trim()) ?: continue
+            val body = parts[9]
+                .replace(ASS_TAG, "")
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\h", " ")
+                .replace(HTML_TAG, "")
+                .trim()
+            if (body.isNotEmpty() && end > start) {
+                cues += SrtCue(start, end, body)
+            }
+        }
+        cues.sortBy { it.startMs }
+        return cues
+    }
+
+    private fun parseAssTime(s: String): Long? {
+        val m = ASS_TIME.find(s) ?: return null
+        val cs = m.groupValues[4].toLongOrNull() ?: 0L
+        return toMs(m.groupValues[1], m.groupValues[2], m.groupValues[3], (cs * 10L).toString())
     }
 
     /**

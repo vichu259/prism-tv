@@ -366,7 +366,7 @@ fun SubtitleDownloadPanel(
                 }
             }
             if (editingQuery) {
-                item {
+                item(key = "__edit_query") {
                     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                         TvTextField(
                             label = "Search movie or show title",
@@ -374,6 +374,13 @@ fun SubtitleDownloadPanel(
                             onValueChange = { customQuery = it },
                             placeholder = "Enter title (e.g. Inception)",
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+                            autoEdit = true,
+                            onDone = {
+                                if (customQuery.isNotBlank()) {
+                                    editingQuery = false
+                                    onCustomSearch(customQuery.trim())
+                                }
+                            },
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -383,6 +390,7 @@ fun SubtitleDownloadPanel(
                                     onCustomSearch(customQuery.trim())
                                 }
                             }) { Text("Search") }
+                            OutlinedButton(onClick = { customQuery = "" }) { Text("Clear") }
                             OutlinedButton(onClick = { editingQuery = false }) { Text("Cancel") }
                         }
                     }

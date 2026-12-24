@@ -202,9 +202,12 @@ fun TvTextField(
     placeholder: String = "",
     password: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Uri,
+    autoEdit: Boolean = false,
+    onDone: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(autoEdit) }
+    var hadFieldFocus by remember { mutableStateOf(false) }
     val boxFocus = remember { FocusRequester() }
     val fieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -214,10 +217,12 @@ fun TvTextField(
 
     LaunchedEffect(editing) {
         if (editing) {
+            hadFieldFocus = false
             // Select everything so typing replaces a prefilled value (default URL, random MAC)
             // instead of appending to it; Backspace clears it in one press.
             field = field.copy(selection = TextRange(0, field.text.length))
-            fieldFocus.requestFocus()
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { fieldFocus.requestFocus() }
             keyboard?.show()
         }
     }
@@ -250,13 +255,17 @@ fun TvTextField(
                 keyboardActions = KeyboardActions(onDone = {
                     keyboard?.hide()
                     editing = false
-                    boxFocus.requestFocus()
+                    runCatching { boxFocus.requestFocus() }
+                    onDone?.invoke()
                 }),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(fieldFocus)
                     .focusProperties { canFocus = editing }
-                    .onFocusChanged { if (!it.isFocused && editing) editing = false },
+                    .onFocusChanged {
+                        if (it.isFocused) hadFieldFocus = true
+                        else if (hadFieldFocus && editing) editing = false
+                    },
             )
         }
     }
