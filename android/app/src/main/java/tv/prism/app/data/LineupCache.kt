@@ -36,7 +36,9 @@ class LineupCache(context: Context) {
     private fun file(sourceId: String) = File(dir, "$sourceId.json")
 
     companion object {
-        const val MAX_AGE_MS = 6 * 60 * 60 * 1000L
+        // Refresh the huge channel list at most once every 3 days (user can always hit ⟳ Reload anytime).
+        // Avoids triggering Cloudflare HTTP 429 bursts every morning on cold launch.
+        const val MAX_AGE_MS = 72 * 60 * 60 * 1000L
     }
 }
 

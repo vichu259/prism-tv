@@ -27,10 +27,15 @@ interface Provider {
     suspend fun resolveEpisode(item: VodItem, season: VodSeason, episode: VodEpisode): Stream = throw UnsupportedOperationException()
 
     companion object {
-        fun of(source: Source, http: OkHttpClient = Http.client): Provider = when (source) {
+        fun of(
+            source: Source,
+            http: OkHttpClient = Http.client,
+            cachedEndpoint: String? = null,
+            onEndpointResolved: ((String) -> Unit)? = null,
+        ): Provider = when (source) {
             is Source.M3u -> M3uProvider(source, http)
             is Source.Xtream -> XtreamProvider(source, http)
-            is Source.Stalker -> StalkerProvider(source, http)
+            is Source.Stalker -> StalkerProvider(source, http, cachedEndpoint, onEndpointResolved)
         }
     }
 }

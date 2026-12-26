@@ -97,6 +97,15 @@ class SourceStore(context: Context) {
         get() = prefs.getBoolean("live_grid", false)
         set(v) = prefs.edit().putBoolean("live_grid", v).apply()
 
+    /** Persisted post-redirect Stalker endpoint per source so cold launches skip 404 probing. */
+    fun stalkerEndpoint(sourceId: String): String? = prefs.getString("ep_$sourceId", null)
+
+    fun setStalkerEndpoint(sourceId: String, endpoint: String?) {
+        prefs.edit().apply {
+            if (endpoint.isNullOrBlank()) remove("ep_$sourceId") else putString("ep_$sourceId", endpoint)
+        }.apply()
+    }
+
     /** When true, Prism records no watch history, resume positions, or last channel/episode. */
     var incognito: Boolean
         get() = prefs.getBoolean("incognito", false)

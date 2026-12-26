@@ -85,6 +85,13 @@
       this.portalUrl = normalizeBase(source.portal) + "/";
       this.endpoint = null;
       this.token = null;
+      this.lastReqAt = 0;
+    }
+
+    async pace() {
+      const wait = 250 - (Date.now() - this.lastReqAt);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      this.lastReqAt = Date.now();
     }
 
     headers() {
@@ -100,6 +107,7 @@
     }
 
     async requestWithFinalUrl(url, params) {
+      await this.pace();
       const qs = new URLSearchParams(params);
       qs.set("JsHttpRequest", "1-xml");
       const full = url + "?" + qs.toString();
@@ -116,7 +124,10 @@
     async ensureSession() {
       if (this.token && this.endpoint) return;
       let lastErr = null;
-      for (const candidate of stalkerCandidates(this.source.portal)) {
+      const savedEp = localStorage.getItem("prism_ep_" + this.source.id);
+      const list = stalkerCandidates(this.source.portal);
+      if (savedEp && /^https?:\/\//i.test(savedEp) && !list.includes(savedEp)) list.unshift(savedEp);
+      for (const candidate of list) {
         try {
           const { js, finalUrl } = await this.requestWithFinalUrl(candidate, {
             type: "stb",
@@ -126,6 +137,7 @@
           const tok = js && js.token;
           if (tok) {
             this.endpoint = finalUrl;
+            try { localStorage.setItem("prism_ep_" + this.source.id, finalUrl); } catch (_) {}
             try {
               const u = new URL(finalUrl);
               this.portalUrl = u.origin + "/c/";

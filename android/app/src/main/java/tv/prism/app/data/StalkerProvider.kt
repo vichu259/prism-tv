@@ -1,5 +1,6 @@
 package tv.prism.app.data
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -15,11 +16,18 @@ import java.util.TimeZone
  * Flow: handshake -> bearer token -> get_profile -> itv calls. Tokens expire, so every
  * call re-handshakes once on an auth failure.
  */
-class StalkerProvider(private val source: Source.Stalker, private val http: OkHttpClient) : Provider {
+class StalkerProvider(
+    private val source: Source.Stalker,
+    private val http: OkHttpClient,
+    private val cachedEndpoint: String? = null,
+    private val onEndpointResolved: ((String) -> Unit)? = null,
+) : Provider {
     private val mac = source.mac.trim().uppercase()
     private val profile = StbProfile.of(source.model)
     private var portalUrl = normalizeBase(source.portal) + "/"
     private val lock = Mutex()
+    private val paceLock = Mutex()
+    private var lastRequestAtMs = 0L
     private var endpoint: String? = null
     private var token: String? = null
 
@@ -35,13 +43,19 @@ class StalkerProvider(private val source: Source.Stalker, private val http: OkHt
     private suspend fun ensureSession() = lock.withLock {
         if (token != null) return@withLock
         var lastError: Exception? = null
-        for (candidate in StalkerEndpoints.candidates(source.portal)) {
+        // Try the previously-discovered working endpoint first so cold launches never blast 404 probes.
+        val candidates = buildList {
+            cachedEndpoint?.takeIf { it.startsWith("http") }?.let { add(it) }
+            StalkerEndpoints.candidates(source.portal).forEach { if (it !in this) add(it) }
+        }
+        for (candidate in candidates) {
             try {
                 val (js, finalUrl) = requestWithFinalUrl(candidate, mapOf("type" to "stb", "action" to "handshake", "token" to ""))
                 val t = (js as? JSONObject)?.optString("token").orEmpty()
                 if (t.isNotEmpty()) {
                     // Lock onto the post-redirect endpoint so OkHttp never strips Authorization on cross-host 302s.
                     endpoint = finalUrl
+                    onEndpointResolved?.invoke(finalUrl)
                     val u = finalUrl.toHttpUrl()
                     val portSuffix = if ((u.scheme == "http" && u.port == 80) || (u.scheme == "https" && u.port == 443)) "" else ":${u.port}"
                     portalUrl = "${u.scheme}://${u.host}$portSuffix/c/"
@@ -82,6 +96,12 @@ class StalkerProvider(private val source: Source.Stalker, private val http: OkHt
         requestWithFinalUrl(url, params).first
 
     private suspend fun requestWithFinalUrl(url: String, params: Map<String, String>): Pair<Any?, String> {
+        // Gentle 250ms pacing prevents burst-rate Cloudflare HTTP 429 blocks on Stalker portals.
+        paceLock.withLock {
+            val wait = 250L - (System.currentTimeMillis() - lastRequestAtMs)
+            if (wait > 0L) delay(wait)
+            lastRequestAtMs = System.currentTimeMillis()
+        }
         val full = url.toHttpUrl().newBuilder()
             .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }
             .addQueryParameter("JsHttpRequest", "1-xml")

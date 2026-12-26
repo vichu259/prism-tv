@@ -183,6 +183,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addSource(source: Source) {
         store.saveSource(source)
+        store.setStalkerEndpoint(source.id, null)
         providers.remove(source.id)
         _ui.update { it.copy(sources = store.sources(), active = source, screen = Screen.Home) }
         loadSource(source)
@@ -216,8 +217,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSource(source: Source, force: Boolean = false) {
         player.stop()
-        if (force) providers.remove(source.id)
-        provider = providers.getOrPut(source.id) { Provider.of(source) }
+        if (force) {
+            providers.remove(source.id)
+            store.setStalkerEndpoint(source.id, null)
+        }
+        provider = providers.getOrPut(source.id) {
+            Provider.of(
+                source = source,
+                cachedEndpoint = store.stalkerEndpoint(source.id),
+                onEndpointResolved = { ep -> store.setStalkerEndpoint(source.id, ep) },
+            )
+        }
         epgFetchedAt.clear()
         _ui.update {
             it.copy(
